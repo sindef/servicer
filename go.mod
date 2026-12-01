@@ -2,6 +2,12 @@ module github.com/sindef/servicer
 
 go 1.27.3
 
+// The go directive stays the minimum language version; the toolchain line
+// tracks the Go patch level that CI and image builds must use so govulncheck
+// scans a standard library without known reachable vulnerabilities
+// (GO-2026-6859 in net/http is fixed in 1.27.4).
+toolchain go1.27.4
+
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-ldap/ldap/v3 v3.4.15
