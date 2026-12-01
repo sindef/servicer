@@ -2,6 +2,10 @@ module github.com/sindef/servicer
 
 go 1.27.3
 
+// Image builds set GOTOOLCHAIN=auto, so they must follow this line to pick up
+// the standard library patch releases CI's govulncheck requires.
+toolchain go1.27.4
+
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/go-ldap/ldap/v3 v3.4.15

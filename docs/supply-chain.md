@@ -3,9 +3,13 @@
 Release controls:
 
 - Go dependency verification in CI
-- builder stages pin the Go toolchain (`GOTOOLCHAIN`) so image builds honor the
-  `go` directive in `go.mod` even when the digest-pinned builder image ships an
-  older toolchain
+- CI and builder stages track the Go patch level from the `toolchain` line in
+  `go.mod`: workflows install that version and the builder stages run with
+  `GOTOOLCHAIN=auto`, so image builds fetch it even when the digest-pinned
+  builder image ships an older toolchain. A standard library fix that only
+  ships in a newer patch release requires bumping the `toolchain` line and the
+  workflow `go-version` together; the `go` directive stays the minimum language
+  version.
 - `govulncheck` for Go vulnerability reachability
 - `gosec` static security checks
 - Helm CLI smoke test against the manager-pinned Helm version
