@@ -86,6 +86,10 @@ kind: Service
 metadata:
   name: bff
   namespace: servicer-system
+  # The servicer-bff ServiceMonitor selects Services by this label. Without it
+  # the monitor matches nothing and the BFF metrics port is never scraped.
+  labels:
+    app.kubernetes.io/name: bff
 spec:
   selector:
     app.kubernetes.io/name: bff
