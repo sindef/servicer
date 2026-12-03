@@ -25,9 +25,10 @@ instead of waiting for the weekly regeneration job:
     committed with unapproved missing license files
   * the committed resolved version list (`go/MODULE_VERSIONS.tsv`) matches the
     modules and versions `go.mod` resolves
-  * every `web/PACKAGE_LICENSES.tsv` row matches a version `web/package-lock.json`
-    resolves, and a row for a package the lockfile no longer resolves fails the
-    check
+  * every package `web/package-lock.json` installs (except platform-specific
+    optional packages) has a `web/PACKAGE_LICENSES.tsv` row at the resolved
+    version, every row matches a version the lockfile resolves, and a row for a
+    package the lockfile no longer resolves fails the check
 
 The version comparison is registry-free and runs on every pull request, so a
 dependency bump that forgets the bundle fails review instead of only the weekly
@@ -341,6 +342,33 @@ def lockfile_versions() -> dict[str, set[str]]:
     return resolved
 
 
+def lockfile_installed_versions() -> dict[str, set[str]]:
+    """Lockfile versions the web build always installs, keyed by package name.
+
+    Platform-specific optional packages (`optional`, `os`, `cpu`) are skipped:
+    npm installs only the ones matching the build host, so the committed bundle
+    legitimately carries a subset of those.
+    """
+    path = ROOT / "web" / "package-lock.json"
+    if not path.is_file():
+        return {}
+    document = json.loads(path.read_text(encoding="utf-8"))
+    installed: dict[str, set[str]] = {}
+    for location, metadata in document.get("packages", {}).items():
+        if not location.startswith("node_modules/"):
+            continue
+        if not isinstance(metadata, dict) or metadata.get("link") is True:
+            continue
+        if metadata.get("optional") is True or metadata.get("os") or metadata.get("cpu"):
+            continue
+        name = metadata.get("name") or location.rsplit("node_modules/", 1)[-1]
+        version = metadata.get("version")
+        if not name or not version:
+            continue
+        installed.setdefault(name, set()).add(version)
+    return installed
+
+
 def check_web_versions() -> int:
     """Compare committed web package versions against package-lock.json."""
     manifest_path = BUNDLE / WEB_MANIFEST
@@ -349,6 +377,7 @@ def check_web_versions() -> int:
         return 0
     rows = read_rows(manifest_path, 3)
     resolved = lockfile_versions()
+    committed = {f"{name}@{version}" for name, version, _license in rows}
 
     for name, version, _license in rows:
         versions = resolved.get(name)
@@ -368,6 +397,20 @@ def check_web_versions() -> int:
             fail(
                 f"{WEB_MANIFEST}: entry for {name} says {version} but web/package-lock.json resolves {locked}; "
                 "the committed bundle is stale. Run ./hack/generate-third-party-licenses.sh and commit the result"
+            )
+
+    # The reverse direction: a dependency the lockfile installs but the bundle
+    # never recorded means the shipped license set under-reports what the web
+    # build distributes, which is exactly how a partial refresh slips through.
+    for name in sorted(lockfile_installed_versions()):
+        for version in sorted(lockfile_installed_versions()[name]):
+            key = f"{name}@{version}"
+            if key in committed:
+                continue
+            fail(
+                f"{WEB_MANIFEST}: no entry for {key}; web/package-lock.json installs it, so the committed "
+                "bundle omits a package the web build distributes. "
+                "Run ./hack/generate-third-party-licenses.sh and commit the result"
             )
 
     package_json = ROOT / "web" / "package.json"

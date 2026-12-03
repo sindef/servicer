@@ -40,7 +40,8 @@ GOFLAGS="-mod=readonly" go mod download all 2>/dev/null || true
 # hack/check-license-bundle.py an exact comparison.
 requirements="$(mktemp)"
 modules="$(mktemp)"
-trap 'rm -f "${requirements}" "${modules}"' EXIT
+resolved="$(mktemp)"
+trap 'rm -f "${requirements}" "${modules}" "${resolved}"' EXIT
 go mod edit -json | node -e '
 const fs = require("fs")
 const data = JSON.parse(fs.readFileSync(0, "utf8"))
@@ -48,19 +49,39 @@ for (const requirement of data.Require || []) {
   console.log(`${requirement.Path}\t${requirement.Version}`)
 }
 ' >"${requirements}"
-go list -m -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}' all >"${modules}" || true
+# -e keeps the resolvable modules when graph-only modules (test dependencies of
+# dependencies) are absent from the local module cache, which is the normal
+# case for a build-only checkout.
+go list -m -e -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}' all >"${modules}" || true
+# Filter with node instead of awk: this script already requires node for the
+# go.mod parse above and the npm step below, and minimal images ship node
+# without awk.
+node - "${requirements}" "${modules}" >"${resolved}" <<'NODE'
+const fs = require('fs')
+const [requirementsPath, modulesPath] = process.argv.slice(2)
+const required = new Set(
+  fs
+    .readFileSync(requirementsPath, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+)
+for (const line of fs.readFileSync(modulesPath, 'utf8').split('\n')) {
+  if (line === '') continue
+  const [module, version] = line.split('\t')
+  if (required.has(`${module}\t${version}`)) console.log(line)
+}
+NODE
 : >"${OUT}/go/MODULE_VERSIONS.tsv"
-awk -F'\t' 'NR==FNR{required[$1 "\t" $2]=1; next} (($1 "\t" $2) in required)' "${requirements}" "${modules}" |
-  while IFS=$'\t' read -r module version dir; do
-    [[ -n "${module}" && -n "${version}" && -n "${dir}" && -d "${dir}" ]] || continue
-    printf '%s\t%s\n' "${module}" "${version}" >>"${OUT}/go/MODULE_VERSIONS.tsv"
-    target="${OUT}/go/$(sanitize "${module}@${version}")"
-    copy_license_files "${dir}" "${target}"
-    if ! find "${target}" -type f | grep -q .; then
-      rmdir "${target}" 2>/dev/null || true
-      printf '%s\t%s\t%s\n' "${module}" "${version}" "NO_LICENSE_FILE_FOUND" >>"${OUT}/go/MISSING_LICENSE_FILES.tsv"
-    fi
-  done
+while IFS=$'\t' read -r module version dir; do
+  [[ -n "${module}" && -n "${version}" && -n "${dir}" && -d "${dir}" ]] || continue
+  printf '%s\t%s\n' "${module}" "${version}" >>"${OUT}/go/MODULE_VERSIONS.tsv"
+  target="${OUT}/go/$(sanitize "${module}@${version}")"
+  copy_license_files "${dir}" "${target}"
+  if ! find "${target}" -type f | grep -q .; then
+    rmdir "${target}" 2>/dev/null || true
+    printf '%s\t%s\t%s\n' "${module}" "${version}" "NO_LICENSE_FILE_FOUND" >>"${OUT}/go/MISSING_LICENSE_FILES.tsv"
+  fi
+done <"${resolved}"
 sort -o "${OUT}/go/MODULE_VERSIONS.tsv" "${OUT}/go/MODULE_VERSIONS.tsv"
 popd >/dev/null
 
@@ -80,9 +101,16 @@ const missing = []
 // web/package-lock.json. Revisit this set whenever the web dependency tree
 // moves, before refreshing dist/THIRD_PARTY_LICENSES.
 const approved = new Set([
+  // Native binary packages ship no license file; the package metadata records
+  // the MIT license and the binding is a build-time dependency of vite.
+  '@rolldown/binding-linux-x64-gnu@1.2.15',
 ])
 const approvedMatches = []
 
+// Walk the installed tree, including packages npm nests under another
+// package's node_modules. Nested copies are distributed with the build too, so
+// they need their own license entry; the lockfile pins the nesting, which keeps
+// the generated set reproducible.
 function packages(dir) {
   if (!fs.existsSync(dir)) return []
   const entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -95,7 +123,9 @@ function packages(dir) {
       continue
     }
     const manifest = path.join(full, 'package.json')
-    if (fs.existsSync(manifest)) found.push(full)
+    if (!fs.existsSync(manifest)) continue
+    found.push(full)
+    found.push(...packages(path.join(full, 'node_modules')))
   }
   return found
 }
@@ -109,11 +139,15 @@ function copyRecursive(src, dest) {
   fs.copyFileSync(src, dest)
 }
 
+const seen = new Set()
 for (const dir of packages(nodeModules)) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
   if (manifest.private === true) continue
   const name = manifest.name || path.basename(dir)
   const version = manifest.version || 'unknown'
+  const key = `${name}@${version}`
+  if (seen.has(key)) continue
+  seen.add(key)
   const license = typeof manifest.license === 'string' ? manifest.license : JSON.stringify(manifest.license || '')
   const target = path.join(out, 'web', sanitize(`${name}@${version}`))
   summary.push([name, version, license || 'UNKNOWN'].join('\t'))
