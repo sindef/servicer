@@ -6,6 +6,10 @@ Release controls:
 - builder stages pin the Go toolchain (`GOTOOLCHAIN`) so image builds honor the
   `go` directive in `go.mod` even when the digest-pinned builder image ships an
   older toolchain
+- CI and image builds track the `toolchain` line in `go.mod` for the Go patch
+  level, so a standard library advisory fixed in a patch release (for example
+  GO-2026-6859 in `net/http`, fixed in 1.27.4) reaches `govulncheck` and the
+  published binaries without waiting for a new builder image digest
 - `govulncheck` for Go vulnerability reachability
 - `gosec` static security checks
 - Helm CLI smoke test against the manager-pinned Helm version
