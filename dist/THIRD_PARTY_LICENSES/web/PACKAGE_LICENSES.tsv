@@ -11,7 +11,6 @@
 @codemirror/state	6.6.0	MIT
 @codemirror/theme-one-dark	6.1.3	MIT
 @codemirror/view	6.43.0	MIT
-@esbuild/linux-x64	0.27.7	MIT
 @jridgewell/sourcemap-codec	1.6.0	MIT
 @lezer/common	1.5.2	MIT
 @lezer/highlight	1.2.3	MIT
@@ -19,7 +18,6 @@
 @lezer/yaml	1.0.4	MIT
 @marijn/find-cluster-break	1.0.2	MIT
 @rolldown/pluginutils	1.0.1	MIT
-@rollup/rollup-linux-x64-gnu	4.60.4	MIT
 @types/estree	1.0.9	MIT
 @types/js-yaml	4.0.9	MIT
 @vitejs/plugin-vue	6.0.10	MIT
@@ -30,7 +28,6 @@
 @vue/compiler-dom	3.5.44	MIT
 @vue/compiler-sfc	3.5.44	MIT
 @vue/compiler-ssr	3.5.44	MIT
-@vue/devtools-api	6.6.4	MIT
 @vue/language-core	3.3.13	MIT
 @vue/reactivity	3.5.44	MIT
 @vue/runtime-core	3.5.44	MIT
@@ -43,7 +40,6 @@ codemirror	6.0.2	MIT
 crelt	1.0.6	MIT
 csstype	3.2.3	MIT
 entities	7.0.1	BSD-2-Clause
-esbuild	0.27.7	MIT
 estree-walker	2.0.2	MIT
 fdir	6.5.0	MIT
 js-yaml	5.5.0	MIT
@@ -54,7 +50,6 @@ path-browserify	1.0.1	MIT
 picocolors	1.1.1	ISC
 picomatch	4.0.7	MIT
 postcss	8.5.31	MIT
-rollup	4.60.4	MIT
 source-map-js	1.2.2	BSD-3-Clause
 style-mod	4.1.3	MIT
 tinyglobby	0.2.17	MIT
