@@ -391,7 +391,11 @@ git diff --stat dist/THIRD_PARTY_LICENSES
 ```
 
 Check the committed bundle without registry access (the `Build` workflow runs the
-same check on every pull request):
+same check on every pull request). The check compares
+`dist/THIRD_PARTY_LICENSES/go/MODULE_VERSIONS.tsv` against `go.mod` and
+`dist/THIRD_PARTY_LICENSES/web/PACKAGE_LICENSES.tsv` against
+`web/package-lock.json`, so it fails when the bundle was not regenerated after a
+dependency bump:
 
 ```bash
 python3 hack/check-license-bundle.py

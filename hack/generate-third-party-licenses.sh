@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${ROOT}/dist/THIRD_PARTY_LICENSES"
+GO_VERSIONS="${OUT}/go/MODULE_VERSIONS.tsv"
 sanitize() {
   printf '%s' "$1" | tr '/:@+' '____'
 }
@@ -15,7 +16,7 @@ copy_license_files() {
     \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) \
     -print0 | sort -z | while IFS= read -r -d '' file; do
       local rel
-      rel="${file#"${source_dir}/"}"
+      rel="${file#"${source_dir}"/}"
       mkdir -p "${target_dir}/$(dirname "${rel}")"
       cp "${file}" "${target_dir}/${rel}"
     done
@@ -28,17 +29,57 @@ cp "${ROOT}/LICENSE" "${OUT}/SERVICER-LICENSE"
 cp "${ROOT}/THIRD_PARTY_NOTICES.md" "${OUT}/THIRD_PARTY_NOTICES.md"
 
 pushd "${ROOT}" >/dev/null
-GOFLAGS="-mod=readonly" go mod download all
-go list -m -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}' all |
-  while IFS=$'\t' read -r module version dir; do
-    [[ -n "${module}" && -n "${dir}" && -d "${dir}" ]] || continue
-    target="${OUT}/go/$(sanitize "${module}@${version}")"
-    copy_license_files "${dir}" "${target}"
-    if ! find "${target}" -type f | grep -q .; then
-      rmdir "${target}" 2>/dev/null || true
-      printf '%s\t%s\t%s\n' "${module}" "${version}" "NO_LICENSE_FILE_FOUND" >>"${OUT}/go/MISSING_LICENSE_FILES.tsv"
-    fi
-  done
+# The committed module/version list is derived from go.mod, not from
+# `go list -m all`. `all` resolves the whole module graph, including module
+# versions that minimal version selection discards, so it needs registry access
+# even when every selected module is already unpacked in the module cache.
+# go.mod already records the selected version of every module the build uses,
+# which is also what hack/check-license-bundle.py compares against.
+node - "${ROOT}/go.mod" "${GO_VERSIONS}" <<'NODE'
+const fs = require('fs')
+
+const [gomod, out] = process.argv.slice(2)
+const modules = new Map()
+let inBlock = false
+
+for (const raw of fs.readFileSync(gomod, 'utf8').split('\n')) {
+  const line = raw.replace(/\/\/.*$/, '').trim()
+  if (line === '') continue
+  if (/^require\s*\($/.test(line)) {
+    inBlock = true
+    continue
+  }
+  if (inBlock && line === ')') {
+    inBlock = false
+    continue
+  }
+  if (inBlock) {
+    const fields = line.split(/\s+/)
+    if (fields.length === 2) modules.set(fields[0], fields[1])
+    continue
+  }
+  const single = /^require\s+(\S+)\s+(\S+)$/.exec(line)
+  if (single !== null) modules.set(single[1], single[2])
+}
+
+const rows = [...modules.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+fs.writeFileSync(out, rows.map(([name, version]) => `${name}\t${version}`).join('\n') + '\n')
+NODE
+
+while IFS=$'\t' read -r module version; do
+  [[ -n "${module}" && -n "${version}" ]] || continue
+  dir="$(go list -m -f '{{.Dir}}' "${module}@${version}")"
+  if [[ -z "${dir}" || ! -d "${dir}" ]]; then
+    echo "error: no module directory for ${module}@${version}; run this script where the Go module graph is reachable" >&2
+    exit 1
+  fi
+  target="${OUT}/go/$(sanitize "${module}@${version}")"
+  copy_license_files "${dir}" "${target}"
+  if ! find "${target}" -type f | grep -q .; then
+    rmdir "${target}" 2>/dev/null || true
+    printf '%s\t%s\t%s\n' "${module}" "${version}" "NO_LICENSE_FILE_FOUND" >>"${OUT}/go/MISSING_LICENSE_FILES.tsv"
+  fi
+done <"${GO_VERSIONS}"
 popd >/dev/null
 
 npm --prefix "${ROOT}/web" ci --ignore-scripts
@@ -57,9 +98,7 @@ const missing = []
 // web/package-lock.json. Revisit this set whenever the web dependency tree
 // moves, before refreshing dist/THIRD_PARTY_LICENSES.
 const approved = new Set([
-  '@esbuild/linux-x64@0.27.7',
-  '@rollup/rollup-linux-x64-gnu@4.60.4',
-  '@vue/devtools-api@6.6.4'
+  '@rolldown/binding-linux-x64-gnu@1.2.15'
 ])
 const approvedMatches = []
 

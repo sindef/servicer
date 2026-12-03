@@ -14,9 +14,12 @@ Release controls:
 - `gosec` static security checks
 - Helm CLI smoke test against the manager-pinned Helm version
 - Trivy filesystem scan in validation
-- registry-free third-party license bundle self-consistency check in every pull
-  request (`hack/check-license-bundle.py`, run by the `Build` workflow's
-  `Validate` job)
+- registry-free third-party license bundle check in every pull request
+  (`hack/check-license-bundle.py`, run by the `Build` workflow's `Validate`
+  job): it compares `go/MODULE_VERSIONS.tsv` against `go.mod` and
+  `web/PACKAGE_LICENSES.tsv` against `web/package-lock.json`, so a bundle left
+  behind by a dependency bump fails the pull request instead of waiting for the
+  weekly schedule
 - third-party license bundle regeneration and drift check (`Release hygiene`
   workflow, weekly and on demand; regeneration needs access to the Go module
   graph and the npm registry)

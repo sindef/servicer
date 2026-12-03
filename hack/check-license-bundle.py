@@ -23,11 +23,17 @@ instead of waiting for the weekly regeneration job:
   * manifests are sorted, unique, and free of malformed rows
   * no `web/MISSING_LICENSE_FILES.tsv`, which would mean the bundle was
     committed with unapproved missing license files
+  * `go/MODULE_VERSIONS.tsv` lists exactly the module versions `go.mod`
+    requires, and every row has a license directory or a recorded missing file
+  * every `web/PACKAGE_LICENSES.tsv` row matches the version
+    `web/package-lock.json` resolves, and every installed lockfile package has
+    a row
 
-What it deliberately does not do: compare the committed bundle against the
-current `go.mod`, `go.sum` and `web/package-lock.json` versions. That is the
-generator output comparison in the `Release hygiene` workflow, and it needs
-registry access.
+The version comparison needs no registry access: the generator derives the Go
+list from `go.mod` and the web list from the installed tree, and the lockfile
+records the same resolved versions, so a stale bundle is caught on every pull
+request instead of waiting for the weekly registry-backed `Release hygiene`
+regeneration.
 
 Usage:
     python3 hack/check-license-bundle.py [bundle-directory]
@@ -35,6 +41,7 @@ Usage:
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -49,6 +56,7 @@ GO_ENTRY_PATTERN = re.compile(r"^.+_v[0-9]")
 APPROVED_BLOCK_PATTERN = re.compile(r"const approved = new Set\(\[(.*?)\]\)", re.DOTALL)
 APPROVED_ENTRY_PATTERN = re.compile(r"['\"]([^'\"]+)['\"]")
 
+GO_VERSIONS = "go/MODULE_VERSIONS.tsv"
 WEB_MANIFEST = "web/PACKAGE_LICENSES.tsv"
 WEB_APPROVED = "web/APPROVED_LICENSE_EXCEPTIONS.tsv"
 WEB_MISSING = "web/MISSING_LICENSE_FILES.tsv"
@@ -137,6 +145,35 @@ def generator_approved_exceptions() -> set[str]:
     return set(APPROVED_ENTRY_PATTERN.findall(match.group(1)))
 
 
+def lock_packages() -> tuple[dict[str, str], dict[str, str]]:
+    """Versions `web/package-lock.json` resolves, and the subset always installed."""
+    lock_path = ROOT / "web" / "package-lock.json"
+    if not lock_path.is_file():
+        fail("web/package-lock.json: missing from the repository")
+        return ({}, {})
+    data = json.loads(lock_path.read_text(encoding="utf-8"))
+    packages = data.get("packages")
+    if not isinstance(packages, dict):
+        fail("web/package-lock.json: no `packages` map; regenerate the lockfile with npm")
+        return ({}, {})
+    versions: dict[str, str] = {}
+    installed: dict[str, str] = {}
+    marker = "node_modules/"
+    for key, entry in packages.items():
+        index = key.rfind(marker)
+        if index == -1:
+            continue
+        name = key[index + len(marker):]
+        version = entry.get("version")
+        if not name or not isinstance(version, str) or version == "":
+            continue
+        platform_only = entry.get("optional") is True or "os" in entry or "cpu" in entry
+        versions.setdefault(name, version) if platform_only else versions.__setitem__(name, version)
+        if not platform_only and name not in installed:
+            installed[name] = version
+    return (versions, installed)
+
+
 def check_web_bundle() -> tuple[int, int]:
     manifest_path = BUNDLE / WEB_MANIFEST
     approved_path = BUNDLE / WEB_APPROVED
@@ -204,12 +241,58 @@ def check_web_bundle() -> tuple[int, int]:
                 f"no entry in {WEB_APPROVED}"
             )
 
+    versions, installed = lock_packages()
+    manifest_names = {name for name, _version, _license in rows}
+    for name, version, _license in rows:
+        if name not in versions:
+            fail(
+                f"{WEB_MANIFEST}: {name} {version} is not resolved by web/package-lock.json; "
+                "regenerate the bundle"
+            )
+        elif versions[name] != version:
+            fail(
+                f"{WEB_MANIFEST}: {name} {version} but web/package-lock.json resolves {versions[name]}; "
+                "regenerate the bundle"
+            )
+    for name in sorted(installed):
+        if name not in manifest_names:
+            fail(
+                f"{WEB_MANIFEST}: missing row for {name} {installed[name]} resolved by "
+                "web/package-lock.json; regenerate the bundle"
+            )
+
     return (len(row_keys), len(actual_dirs))
+
+
+def go_mod_requirements() -> dict[str, str]:
+    """Module versions `go.mod` requires, in the format the generator records."""
+    requirements: dict[str, str] = {}
+    in_block = False
+    for raw in (ROOT / "go.mod").read_text(encoding="utf-8").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if line == "":
+            continue
+        if re.match(r"^require\s*\($", line):
+            in_block = True
+            continue
+        if in_block and line == ")":
+            in_block = False
+            continue
+        if in_block:
+            fields = line.split()
+            if len(fields) == 2:
+                requirements[fields[0]] = fields[1]
+            continue
+        single = re.match(r"^require\s+(\S+)\s+(\S+)$", line)
+        if single is not None:
+            requirements[single.group(1)] = single.group(2)
+    return requirements
 
 
 def check_go_bundle() -> int:
     go_dir = BUNDLE / "go"
     entries = sorted(go_dir.iterdir())
+    directories = {entry.name for entry in entries if entry.is_dir()}
     checked = 0
     for entry in entries:
         if entry.is_dir():
@@ -217,15 +300,50 @@ def check_go_bundle() -> int:
                 fail(f"{relative(entry)}: directory name does not look like a sanitized module@version entry")
             check_license_directory(entry)
             checked += 1
-        elif entry.name != "MISSING_LICENSE_FILES.tsv":
-            fail(f"{relative(entry)}: unexpected file in the Go bundle; the generator only writes per-module license directories")
+        elif entry.name not in {"MISSING_LICENSE_FILES.tsv", "MODULE_VERSIONS.tsv"}:
+            fail(
+                f"{relative(entry)}: unexpected file in the Go bundle; the generator only writes the "
+                "module version list and per-module license directories"
+            )
     missing = go_dir / "MISSING_LICENSE_FILES.tsv"
+    missing_keys: set[str] = set()
     if missing.is_file():
         for module, version, note in read_rows(missing, 3):
             if note != "NO_LICENSE_FILE_FOUND":
                 fail(f"{relative(missing)}: unexpected record {module}@{version} {note!r}")
-            if sanitize(f"{module}@{version}") in {entry.name for entry in entries}:
-                fail(f"{relative(go_dir / sanitize(module + '@' + version))}: has a license file but is listed in {missing.name}")
+            key = f"{module}@{version}"
+            missing_keys.add(key)
+            if sanitize(key) in directories:
+                fail(f"{relative(go_dir / sanitize(key))}: has a license file but is listed in {missing.name}")
+    if not (ROOT / "go.mod").is_file():
+        fail("go.mod: missing from the repository")
+        return checked
+    versions_path = go_dir / "MODULE_VERSIONS.tsv"
+    if not versions_path.is_file():
+        fail(f"{relative(versions_path)}: missing; the generator records the resolved Go module versions there")
+        return checked
+    required = go_mod_requirements()
+    committed = {module: version for module, version in read_rows(versions_path, 2)}
+    for module in sorted(required):
+        version = required[module]
+        if module not in committed:
+            fail(
+                f"{relative(versions_path)}: missing row for {module} {version} required by go.mod; "
+                "regenerate the bundle"
+            )
+        elif committed[module] != version:
+            fail(
+                f"{relative(versions_path)}: {module} {committed[module]} but go.mod requires {version}; "
+                "regenerate the bundle"
+            )
+    for module in sorted(set(committed) - set(required)):
+        fail(
+            f"{relative(versions_path)}: stale row for {module} {committed[module]}; go.mod no longer requires it"
+        )
+    for module in sorted(set(committed) & set(required)):
+        key = f"{module}@{committed[module]}"
+        if sanitize(key) not in directories and key not in missing_keys:
+            fail(f"{relative(go_dir / sanitize(key))}: missing license directory for {key}; regenerate the bundle")
     return checked
 
 
