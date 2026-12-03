@@ -4,8 +4,8 @@ Release controls:
 
 - Go dependency verification in CI
 - builder stages pin the Go toolchain (`GOTOOLCHAIN`) so image builds honor the
-  `go` directive in `go.mod` even when the digest-pinned builder image ships an
-  older toolchain
+  `toolchain` line in `go.mod` even when the digest-pinned builder image ships
+  an older toolchain
 - CI and image builds track the `toolchain` line in `go.mod` for the Go patch
   level, so a standard library advisory fixed in a patch release (for example
   GO-2026-6859 in `net/http`, fixed in 1.27.4) reaches `govulncheck` and the
