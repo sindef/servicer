@@ -26,8 +26,9 @@ instead of waiting for the weekly regeneration job:
   * `go/MODULE_VERSIONS.tsv` lists exactly the module versions `go.mod`
     requires, and every row has a license directory or a recorded missing file
   * every `web/PACKAGE_LICENSES.tsv` row matches the version
-    `web/package-lock.json` resolves, and every installed lockfile package has
-    a row
+    `web/package-lock.json` hoists into `web/node_modules`, and every hoisted
+    package has a row (nested lockfile entries for a different version under
+    one dependency do not count)
 
 The version comparison needs no registry access: the generator derives the Go
 list from `go.mod` and the web list from the installed tree, and the lockfile
@@ -146,7 +147,17 @@ def generator_approved_exceptions() -> set[str]:
 
 
 def lock_packages() -> tuple[dict[str, str], dict[str, str]]:
-    """Versions `web/package-lock.json` resolves, and the subset always installed."""
+    """Versions `web/package-lock.json` installs into `web/node_modules`.
+
+    The generator records exactly the packages npm hoists into
+    `web/node_modules`, so only lockfile keys of the form
+    `node_modules/<name>` describe the committed bundle. A nested entry such as
+    `node_modules/ast-walker-scope/node_modules/ast-kit` installs a different
+    version of the same package under one dependency and must not override the
+    hoisted one. `installed` is the subset present on every platform; optional
+    platform binaries (os/cpu constrained) still get a row when the bundle was
+    generated on a matching platform, but are not required.
+    """
     lock_path = ROOT / "web" / "package-lock.json"
     if not lock_path.is_file():
         fail("web/package-lock.json: missing from the repository")
@@ -160,15 +171,16 @@ def lock_packages() -> tuple[dict[str, str], dict[str, str]]:
     installed: dict[str, str] = {}
     marker = "node_modules/"
     for key, entry in packages.items():
-        index = key.rfind(marker)
-        if index == -1:
+        if not key.startswith(marker):
             continue
-        name = key[index + len(marker):]
+        name = key[len(marker):]
+        if not name or marker in name:
+            continue
         version = entry.get("version")
-        if not name or not isinstance(version, str) or version == "":
+        if not isinstance(version, str) or version == "":
             continue
+        versions[name] = version
         platform_only = entry.get("optional") is True or "os" in entry or "cpu" in entry
-        versions.setdefault(name, version) if platform_only else versions.__setitem__(name, version)
         if not platform_only and name not in installed:
             installed[name] = version
     return (versions, installed)
