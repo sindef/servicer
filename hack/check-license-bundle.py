@@ -25,8 +25,9 @@ instead of waiting for the weekly regeneration job:
     committed with unapproved missing license files
   * the committed resolved version list (`go/MODULE_VERSIONS.tsv`) matches the
     modules and versions `go.mod` resolves
-  * every `web/PACKAGE_LICENSES.tsv` row matches the version
-    `web/package-lock.json` resolves
+  * every `web/PACKAGE_LICENSES.tsv` row matches a version `web/package-lock.json`
+    resolves, and a row for a package the lockfile no longer resolves fails the
+    check
 
 The version comparison is registry-free and runs on every pull request, so a
 dependency bump that forgets the bundle fails review instead of only the weekly
@@ -349,21 +350,20 @@ def check_web_versions() -> int:
     rows = read_rows(manifest_path, 3)
     resolved = lockfile_versions()
 
-    approved_path = BUNDLE / WEB_APPROVED
-    approved: set[str] = set()
-    if approved_path.is_file():
-        for name, version, _license in read_rows(approved_path, 3):
-            approved.add(f"{name}@{version}")
-
-    committed: set[str] = set()
     for name, version, _license in rows:
-        committed.add(name)
         versions = resolved.get(name)
         if not versions:
-            # Optional/platform-specific packages are not resolved on every
-            # host, so only versions the lockfile does resolve are compared.
+            # A row for a package the lockfile does not resolve at all means the
+            # bundle still carries a license text for a dependency the web tree
+            # no longer installs. Platform-specific optional packages are still
+            # listed in the lockfile, so they are not exempt.
+            fail(
+                f"{WEB_MANIFEST}: entry for {name} says {version} but web/package-lock.json resolves no "
+                f"version of {name}; the committed bundle holds a package the web tree no longer installs. "
+                "Run ./hack/generate-third-party-licenses.sh and commit the result"
+            )
             continue
-        if version not in versions and f"{name}@{version}" not in approved:
+        if version not in versions:
             locked = ", ".join(sorted(versions))
             fail(
                 f"{WEB_MANIFEST}: entry for {name} says {version} but web/package-lock.json resolves {locked}; "
