@@ -80,9 +80,6 @@ const missing = []
 // web/package-lock.json. Revisit this set whenever the web dependency tree
 // moves, before refreshing dist/THIRD_PARTY_LICENSES.
 const approved = new Set([
-  '@esbuild/linux-x64@0.27.7',
-  '@rollup/rollup-linux-x64-gnu@4.60.4',
-  '@vue/devtools-api@6.6.4'
 ])
 const approvedMatches = []
 
@@ -142,9 +139,13 @@ for (const row of missing.sort()) {
     unresolved.push(row)
   }
 }
-if (approvedMatches.length) {
-  fs.writeFileSync(path.join(out, 'web', 'APPROVED_LICENSE_EXCEPTIONS.tsv'), approvedMatches.join('\n') + '\n')
-}
+// Always write the approved exception list, even when it is empty: the
+// registry-free gate in hack/check-license-bundle.py requires the file so an
+// empty reviewed set is a recorded decision instead of a missing artifact.
+fs.writeFileSync(
+  path.join(out, 'web', 'APPROVED_LICENSE_EXCEPTIONS.tsv'),
+  approvedMatches.length ? approvedMatches.join('\n') + '\n' : ''
+)
 if (unresolved.length) {
   fs.writeFileSync(path.join(out, 'web', 'MISSING_LICENSE_FILES.tsv'), unresolved.join('\n') + '\n')
   console.error(`Unapproved missing license files detected: ${unresolved.length}`)
