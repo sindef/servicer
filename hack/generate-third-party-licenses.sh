@@ -28,10 +28,32 @@ cp "${ROOT}/LICENSE" "${OUT}/SERVICER-LICENSE"
 cp "${ROOT}/THIRD_PARTY_NOTICES.md" "${OUT}/THIRD_PARTY_NOTICES.md"
 
 pushd "${ROOT}" >/dev/null
-GOFLAGS="-mod=readonly" go mod download all
-go list -m -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}' all |
+# Sources for build dependencies are already in the module cache; graph-only
+# modules (test dependencies of dependencies) are not needed to build this
+# module, so a partial download is expected and must not abort the generator.
+GOFLAGS="-mod=readonly" go mod download all 2>/dev/null || true
+# The bundle covers exactly the modules go.mod requires. With Go 1.17+ graph
+# pruning go.mod lists every module that provides a package to this module's
+# build, so this is the shipped dependency set. Restricting the bundle to it
+# keeps the output identical whether or not graph-only modules happen to be in
+# the local module cache, which is what makes the registry-free gate in
+# hack/check-license-bundle.py an exact comparison.
+requirements="$(mktemp)"
+modules="$(mktemp)"
+trap 'rm -f "${requirements}" "${modules}"' EXIT
+go mod edit -json | node -e '
+const fs = require("fs")
+const data = JSON.parse(fs.readFileSync(0, "utf8"))
+for (const requirement of data.Require || []) {
+  console.log(`${requirement.Path}\t${requirement.Version}`)
+}
+' >"${requirements}"
+go list -m -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}' all >"${modules}" || true
+: >"${OUT}/go/MODULE_VERSIONS.tsv"
+awk -F'\t' 'NR==FNR{required[$1 "\t" $2]=1; next} (($1 "\t" $2) in required)' "${requirements}" "${modules}" |
   while IFS=$'\t' read -r module version dir; do
-    [[ -n "${module}" && -n "${dir}" && -d "${dir}" ]] || continue
+    [[ -n "${module}" && -n "${version}" && -n "${dir}" && -d "${dir}" ]] || continue
+    printf '%s\t%s\n' "${module}" "${version}" >>"${OUT}/go/MODULE_VERSIONS.tsv"
     target="${OUT}/go/$(sanitize "${module}@${version}")"
     copy_license_files "${dir}" "${target}"
     if ! find "${target}" -type f | grep -q .; then
@@ -39,6 +61,7 @@ go list -m -f '{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{en
       printf '%s\t%s\t%s\n' "${module}" "${version}" "NO_LICENSE_FILE_FOUND" >>"${OUT}/go/MISSING_LICENSE_FILES.tsv"
     fi
   done
+sort -o "${OUT}/go/MODULE_VERSIONS.tsv" "${OUT}/go/MODULE_VERSIONS.tsv"
 popd >/dev/null
 
 npm --prefix "${ROOT}/web" ci --ignore-scripts

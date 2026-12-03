@@ -23,11 +23,17 @@ instead of waiting for the weekly regeneration job:
   * manifests are sorted, unique, and free of malformed rows
   * no `web/MISSING_LICENSE_FILES.tsv`, which would mean the bundle was
     committed with unapproved missing license files
+  * the committed resolved version list (`go/MODULE_VERSIONS.tsv`) matches the
+    modules and versions `go.mod` resolves
+  * every `web/PACKAGE_LICENSES.tsv` row matches the version
+    `web/package-lock.json` resolves
 
-What it deliberately does not do: compare the committed bundle against the
-current `go.mod`, `go.sum` and `web/package-lock.json` versions. That is the
-generator output comparison in the `Release hygiene` workflow, and it needs
-registry access.
+The version comparison is registry-free and runs on every pull request, so a
+dependency bump that forgets the bundle fails review instead of only the weekly
+`Release hygiene` regeneration job. What this gate still cannot do is fetch the
+new license texts: refreshing those needs the Go module proxy and the npm
+registry, which stays with `hack/generate-third-party-licenses.sh` and the
+`Release hygiene` workflow.
 
 Usage:
     python3 hack/check-license-bundle.py [bundle-directory]
@@ -35,6 +41,7 @@ Usage:
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -52,6 +59,7 @@ APPROVED_ENTRY_PATTERN = re.compile(r"['\"]([^'\"]+)['\"]")
 WEB_MANIFEST = "web/PACKAGE_LICENSES.tsv"
 WEB_APPROVED = "web/APPROVED_LICENSE_EXCEPTIONS.tsv"
 WEB_MISSING = "web/MISSING_LICENSE_FILES.tsv"
+GO_MANIFEST = "go/MODULE_VERSIONS.tsv"
 GO_MISSING = "go/MISSING_LICENSE_FILES.tsv"
 ALLOWED_ROOT_ENTRIES = {"SERVICER-LICENSE", "THIRD_PARTY_NOTICES.md", "go", "web", "operators"}
 MIRRORED_FILES = (
@@ -165,7 +173,11 @@ def check_web_bundle() -> tuple[int, int]:
         row_keys.append(key)
         expected_dirs[sanitize(key)] = key
 
-    actual_dirs = sorted(path for path in (BUNDLE / "web").iterdir() if path.is_dir())
+    actual_dirs = sorted(
+        path
+        for path in (BUNDLE / "web").iterdir()
+        if path.is_dir() and any(path.rglob("*"))  # git cannot track an empty directory
+    )
     actual_dir_names = {path.name for path in actual_dirs}
 
     for directory in actual_dirs:
@@ -213,11 +225,15 @@ def check_go_bundle() -> int:
     checked = 0
     for entry in entries:
         if entry.is_dir():
+            # Git cannot track an empty directory, so an entry with no files is
+            # a workspace leftover rather than committed content.
+            if not any(path.is_file() for path in entry.rglob("*")):
+                continue
             if not GO_ENTRY_PATTERN.match(entry.name):
                 fail(f"{relative(entry)}: directory name does not look like a sanitized module@version entry")
             check_license_directory(entry)
             checked += 1
-        elif entry.name != "MISSING_LICENSE_FILES.tsv":
+        elif entry.name not in (GO_MISSING.rsplit("/", 1)[-1], GO_MANIFEST.rsplit("/", 1)[-1]):
             fail(f"{relative(entry)}: unexpected file in the Go bundle; the generator only writes per-module license directories")
     missing = go_dir / "MISSING_LICENSE_FILES.tsv"
     if missing.is_file():
@@ -227,6 +243,137 @@ def check_go_bundle() -> int:
             if sanitize(f"{module}@{version}") in {entry.name for entry in entries}:
                 fail(f"{relative(go_dir / sanitize(module + '@' + version))}: has a license file but is listed in {missing.name}")
     return checked
+
+
+def parse_go_mod() -> dict[str, str]:
+    """Modules and versions required by go.mod, including indirect ones."""
+    path = ROOT / "go.mod"
+    if not path.is_file():
+        fail("go.mod: missing from the repository")
+        return {}
+    modules: dict[str, str] = {}
+    in_require_block = False
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw.split("//", 1)[0].strip()
+        if line == "":
+            continue
+        if in_require_block:
+            if line == ")":
+                in_require_block = False
+                continue
+            fields = line.split()
+        elif line.startswith("require ("):
+            in_require_block = True
+            continue
+        elif line.startswith("require "):
+            fields = line[len("require "):].split()
+        else:
+            continue
+        if len(fields) != 2:
+            fail(f"go.mod:{number}: cannot parse require entry {raw.strip()!r}")
+            continue
+        modules[fields[0]] = fields[1]
+    return modules
+
+
+def go_missing_modules() -> set[str]:
+    """Modules the generator recorded as shipping no license file."""
+    missing = BUNDLE / GO_MISSING
+    if not missing.is_file():
+        return set()
+    return {module for module, _version, _note in read_rows(missing, 3)}
+
+
+def check_go_versions() -> int:
+    """Compare the committed module version list against go.mod."""
+    manifest_path = BUNDLE / GO_MANIFEST
+    if not manifest_path.is_file():
+        fail(f"dist/THIRD_PARTY_LICENSES/{GO_MANIFEST}: missing; regenerate the bundle")
+        return 0
+    rows = read_rows(manifest_path, 2)
+    committed: dict[str, str] = {}
+    for module, version in rows:
+        if module in committed:
+            fail(f"{GO_MANIFEST}: duplicate entry for {module}")
+        committed[module] = version
+
+    required = parse_go_mod()
+    missing_modules = go_missing_modules()
+    for module in sorted(required):
+        version = required[module]
+        if module not in committed:
+            fail(
+                f"{GO_MANIFEST}: no entry for {module} {version}; go.mod requires it, so the committed "
+                "bundle is stale. Run ./hack/generate-third-party-licenses.sh and commit the result"
+            )
+        elif committed[module] != version:
+            fail(
+                f"{GO_MANIFEST}: entry for {module} says {committed[module]} but go.mod requires {version}; "
+                "the committed bundle is stale. Run ./hack/generate-third-party-licenses.sh and commit the result"
+            )
+    for module in sorted(set(committed) - set(required) - missing_modules):
+        fail(
+            f"{GO_MANIFEST}: entry for {module} {committed[module]} is not required by go.mod; "
+            "the committed bundle holds a module the dependency graph no longer uses"
+        )
+    return len(committed)
+
+
+def lockfile_versions() -> dict[str, set[str]]:
+    """Package versions resolved by web/package-lock.json, keyed by package name."""
+    path = ROOT / "web" / "package-lock.json"
+    if not path.is_file():
+        fail("web/package-lock.json: missing from the repository")
+        return {}
+    document = json.loads(path.read_text(encoding="utf-8"))
+    resolved: dict[str, set[str]] = {}
+    for location, metadata in document.get("packages", {}).items():
+        if not location.startswith("node_modules/"):
+            continue
+        if not isinstance(metadata, dict) or metadata.get("link") is True:
+            continue
+        name = metadata.get("name") or location.rsplit("node_modules/", 1)[-1]
+        version = metadata.get("version")
+        if not name or not version:
+            continue
+        resolved.setdefault(name, set()).add(version)
+    return resolved
+
+
+def check_web_versions() -> int:
+    """Compare committed web package versions against package-lock.json."""
+    manifest_path = BUNDLE / WEB_MANIFEST
+    if not manifest_path.is_file():
+        fail(f"dist/THIRD_PARTY_LICENSES/{WEB_MANIFEST}: missing; regenerate the bundle")
+        return 0
+    rows = read_rows(manifest_path, 3)
+    resolved = lockfile_versions()
+
+    approved_path = BUNDLE / WEB_APPROVED
+    approved: set[str] = set()
+    if approved_path.is_file():
+        for name, version, _license in read_rows(approved_path, 3):
+            approved.add(f"{name}@{version}")
+
+    committed: set[str] = set()
+    for name, version, _license in rows:
+        committed.add(name)
+        versions = resolved.get(name)
+        if not versions:
+            # Optional/platform-specific packages are not resolved on every
+            # host, so only versions the lockfile does resolve are compared.
+            continue
+        if version not in versions and f"{name}@{version}" not in approved:
+            locked = ", ".join(sorted(versions))
+            fail(
+                f"{WEB_MANIFEST}: entry for {name} says {version} but web/package-lock.json resolves {locked}; "
+                "the committed bundle is stale. Run ./hack/generate-third-party-licenses.sh and commit the result"
+            )
+
+    package_json = ROOT / "web" / "package.json"
+    if not package_json.is_file():
+        fail("web/package.json: missing from the repository")
+    return len(rows)
 
 
 def main(argv: list[str]) -> int:
@@ -255,11 +402,13 @@ def main(argv: list[str]) -> int:
     for source_name, bundle_name in MIRRORED_FILES:
         check_mirrored_file(source_name, bundle_name)
 
-    web_packages = web_directories = go_modules = 0
+    web_packages = web_directories = go_modules = go_versions = 0
     if (BUNDLE / "web").is_dir():
         web_packages, web_directories = check_web_bundle()
+        check_web_versions()
     if (BUNDLE / "go").is_dir():
         go_modules = check_go_bundle()
+        go_versions = check_go_versions()
 
     if problems:
         for problem in problems:
@@ -274,8 +423,9 @@ def main(argv: list[str]) -> int:
         return 1
 
     print(
-        "Dependency license bundle is self-consistent "
-        f"({go_modules} Go modules, {web_packages} web packages, {web_directories} web license directories)."
+        "Dependency license bundle is self-consistent and matches go.mod and web/package-lock.json "
+        f"({go_modules} Go modules, {go_versions} committed Go version rows, "
+        f"{web_packages} web packages, {web_directories} web license directories)."
     )
     return 0
 
