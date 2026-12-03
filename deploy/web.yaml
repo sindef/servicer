@@ -15,6 +15,13 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        # Containerfile.web ends with USER 101:101 (the unprivileged nginx user)
+        # and owns /etc/nginx/conf.d, /var/cache/nginx and /var/run, so nginx can
+        # render its config and write its pid file as a non-root user. The user
+        # is pinned here as well so the manifest never depends on the base
+        # image's default user, which is root.
+        runAsUser: 101
+        runAsGroup: 101
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
