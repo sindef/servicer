@@ -48,6 +48,39 @@ type ClusterTargetReconciler struct {
 
 const maxExtractedChartFileBytes int64 = 64 << 20 // 64 MiB per file
 
+// maxFetchedURLBytes bounds OperatorPackage manifest and chart archive
+// downloads so one hostile or misconfigured source cannot buffer an
+// unbounded response in memory.
+const maxFetchedURLBytes int64 = 64 << 20 // 64 MiB per response
+
+// packageFetchClient bounds every OperatorPackage URL fetch. http.Get uses a
+// client without a timeout, which lets a hung manifest host block the
+// leader-elected reconcile worker until the TCP stack gives up.
+var packageFetchClient = &http.Client{Timeout: 30 * time.Second}
+
+func fetchURLBytes(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("building request for %s: %w", url, err)
+	}
+	resp, err := packageFetchClient.Do(req) // #nosec G107 -- URL is admin-configured OperatorPackage source.
+	if err != nil {
+		return nil, fmt.Errorf("fetching %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetching %s: HTTP %d", url, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFetchedURLBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", url, err)
+	}
+	if int64(len(body)) > maxFetchedURLBytes {
+		return nil, fmt.Errorf("reading %s: response exceeds %d bytes limit", url, maxFetchedURLBytes)
+	}
+	return body, nil
+}
+
 func (r *ClusterTargetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var target platformv1alpha1.ClusterTarget
 	if err := r.Get(ctx, req.NamespacedName, &target); err != nil {
@@ -276,7 +309,7 @@ func (r *ClusterTargetReconciler) installPackageDirect(ctx context.Context, kube
 		}
 	}
 	if pkg.Spec.Source.ManifestURL != "" {
-		body, err := fetchURLBytes(pkg.Spec.Source.ManifestURL)
+		body, err := fetchURLBytes(ctx, pkg.Spec.Source.ManifestURL)
 		if err != nil {
 			return err
 		}
@@ -290,22 +323,6 @@ func (r *ClusterTargetReconciler) installPackageDirect(ctx context.Context, kube
 		}
 	}
 	return nil
-}
-
-func fetchURLBytes(url string) ([]byte, error) {
-	resp, err := http.Get(url) // #nosec G107 -- URL is admin-configured OperatorPackage source.
-	if err != nil {
-		return nil, fmt.Errorf("fetching %s: %w", url, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching %s: HTTP %d", url, resp.StatusCode)
-	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", url, err)
-	}
-	return body, nil
 }
 
 func applyManifestBytes(ctx context.Context, targetClient client.Client, body []byte, defaultNamespace string) error {
@@ -351,7 +368,7 @@ func applyManifestBytes(ctx context.Context, targetClient client.Client, body []
 
 func installPackageHelmChart(ctx context.Context, kubeconfigBytes []byte, targetClient client.Client, pkg *platformv1alpha1.OperatorPackage) error {
 	_ = kubeconfigBytes
-	archiveBytes, err := fetchURLBytes(pkg.Spec.Source.ChartArchiveURL)
+	archiveBytes, err := fetchURLBytes(ctx, pkg.Spec.Source.ChartArchiveURL)
 	if err != nil {
 		return err
 	}
