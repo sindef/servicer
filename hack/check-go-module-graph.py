@@ -8,6 +8,13 @@ the module graph the submission describes and fails when the committed go.sum
 does not describe it. That is the drift a dependency bump leaves behind when
 only the version in go.mod changes: the selected module then has no `h1:`
 checksum, so the submitted graph and the build disagree.
+
+The comparison covers the modules go.mod requires, because those are the
+modules the build and the shipped license bundle cover. Graph-only modules
+(test dependencies of dependencies) appear in `go list -m all` but Go's module
+graph pruning never loads their sources, so go.sum legitimately carries no
+checksum for them; demanding one would fail on a graph this repository cannot
+verify offline.
 """
 
 from __future__ import annotations
@@ -75,19 +82,25 @@ def main() -> int:
     modules = decode_stream(run_go("list", "-m", "-json", "all"), "list -m")
     if not modules:
         fail("go list -m all resolved no modules")
+    resolved = {module.get("Path", ""): module for module in modules if module.get("Path")}
+
+    requirements = decode_stream(run_go("mod", "edit", "-json"), "mod edit")[0].get("Require") or []
+    if not requirements:
+        fail("go.mod requires no modules")
 
     sums = load_go_sum()
-    resolved: dict[str, str] = {}
     direct = indirect = 0
     missing: list[str] = []
+    absent: list[str] = []
 
-    for module in modules:
-        path = module.get("Path", "")
-        version = module.get("Version", "")
-        if not path:
-            fail("go list -m returned a module without a path")
-        if module.get("Main"):
+    for requirement in requirements:
+        path = requirement["Path"]
+        module = resolved.get(path)
+        if module is None:
+            absent.append(path)
             continue
+
+        version = module.get("Version") or requirement.get("Version") or ""
         if not version:
             fail(f"module {path} resolved without a version")
 
@@ -101,11 +114,12 @@ def main() -> int:
                 checksum_module = ""
 
         if checksum_module:
-            known = sums.get(checksum_module, {}).get("module", set())
-            if not any(known_version == checksum_version for known_version, _ in known):
+            entry = sums.get(checksum_module, {})
+            has_source = any(known == checksum_version for known, _ in entry.get("module", set()))
+            has_metadata = any(known == checksum_version for known, _ in entry.get("go.mod", set()))
+            if not has_source or not has_metadata:
                 missing.append(f"{checksum_module}@{checksum_version}")
 
-        resolved[path] = version
         if module.get("Indirect"):
             indirect += 1
         else:
@@ -118,14 +132,13 @@ def main() -> int:
             + "; run 'go mod tidy', commit go.sum and refresh the license bundle"
         )
 
-    requires = decode_stream(run_go("mod", "edit", "-json"), "mod edit")[0].get("Require") or []
-    absent = sorted(requirement["Path"] for requirement in requires if requirement["Path"] not in resolved)
     if absent:
-        fail("go.mod requires modules missing from the resolved graph: " + ", ".join(absent))
+        fail("go.mod requires modules missing from the resolved graph: " + ", ".join(sorted(absent)))
 
     print(
-        f"Go module graph consistent: {len(resolved)} modules "
-        f"({direct} direct, {indirect} indirect) with matching go.sum checksums."
+        f"Go module graph consistent: {len(requirements)} required modules "
+        f"({direct} direct, {indirect} indirect) with matching go.sum checksums "
+        f"across {len(resolved)} resolved modules."
     )
     return 0
 
