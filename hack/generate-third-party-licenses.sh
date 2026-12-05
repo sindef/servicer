@@ -103,7 +103,7 @@ const missing = []
 const approved = new Set([
   // Native binary packages ship no license file; the package metadata records
   // the MIT license and the binding is a build-time dependency of vite.
-  '@rolldown/binding-linux-x64-gnu@1.2.15',
+  '@rolldown/binding-linux-x64-gnu@1.3.4',
 ])
 const approvedMatches = []
 
