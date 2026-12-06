@@ -227,8 +227,11 @@ func renderExternalSecretArtifacts(instance *platformv1alpha1.ServiceInstance, p
 }
 
 func renderVaultExternalSecretArtifacts(instance *platformv1alpha1.ServiceInstance, packagePath string, sourceRefs, projectedRefs []platformv1alpha1.NamespacedObjectReference) ([]adapters.RenderedArtifact, error) {
+	if instance == nil {
+		return nil, nil
+	}
 	vault := instance.Spec.SecretPolicy.Vault
-	if instance == nil || vault == nil {
+	if vault == nil || len(sourceRefs) == 0 || len(projectedRefs) != len(sourceRefs) {
 		return nil, nil
 	}
 	targetNamespace := firstNonEmptyTrimmed(instance.Status.Placement.Namespace)
