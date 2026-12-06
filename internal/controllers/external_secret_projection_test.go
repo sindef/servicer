@@ -71,6 +71,73 @@ func TestRenderExternalSecretArtifacts(t *testing.T) {
 	}
 }
 
+func TestRenderVaultExternalSecretArtifactsNilInstance(t *testing.T) {
+	sourceRefs := []platformv1alpha1.NamespacedObjectReference{
+		{Name: "orders-db-app", Namespace: "demo-prod-orders"},
+	}
+
+	artifacts, err := renderVaultExternalSecretArtifacts(nil, "clusters/local-dev/projects/demo/orders-db", sourceRefs, sourceRefs)
+	if err != nil {
+		t.Fatalf("renderVaultExternalSecretArtifacts(nil) returned error: %v", err)
+	}
+	if artifacts != nil {
+		t.Fatalf("expected nil artifacts for nil instance, got %#v", artifacts)
+	}
+}
+
+func TestRenderVaultExternalSecretArtifactsNilVault(t *testing.T) {
+	instance := &platformv1alpha1.ServiceInstance{}
+	instance.Name = "orders-db"
+	instance.Status.Placement.Namespace = "demo-prod-orders"
+	sourceRefs := []platformv1alpha1.NamespacedObjectReference{
+		{Name: "orders-db-app", Namespace: "demo-prod-orders"},
+	}
+
+	artifacts, err := renderVaultExternalSecretArtifacts(instance, "clusters/local-dev/projects/demo/orders-db", sourceRefs, sourceRefs)
+	if err != nil {
+		t.Fatalf("renderVaultExternalSecretArtifacts without vault policy returned error: %v", err)
+	}
+	if artifacts != nil {
+		t.Fatalf("expected nil artifacts without vault policy, got %#v", artifacts)
+	}
+}
+
+func TestRenderVaultExternalSecretArtifactsEmptyProjectedRefs(t *testing.T) {
+	instance := &platformv1alpha1.ServiceInstance{}
+	instance.Name = "orders-db"
+	instance.Status.Placement.Namespace = "demo-prod-orders"
+	instance.Spec.SecretPolicy = platformv1alpha1.SecretPolicySpec{
+		DeliveryMode:           platformv1alpha1.SecretDeliveryModeExternalSecret,
+		ExternalSecretProvider: platformv1alpha1.ExternalSecretProviderVault,
+		Vault: &platformv1alpha1.VaultSecretProviderSpec{
+			Server: "https://vault.example.com",
+			Path:   "kv/apps",
+			AuthSecretRef: platformv1alpha1.NamespacedObjectReference{
+				Name:      "vault-token",
+				Namespace: "demo-prod-orders",
+			},
+		},
+	}
+	sourceRefs := []platformv1alpha1.NamespacedObjectReference{
+		{Name: "orders-db-app", Namespace: "demo-prod-orders"},
+	}
+
+	artifacts, err := renderVaultExternalSecretArtifacts(instance, "clusters/local-dev/projects/demo/orders-db", sourceRefs, nil)
+	if err != nil {
+		t.Fatalf("renderVaultExternalSecretArtifacts with empty projected refs returned error: %v", err)
+	}
+	if artifacts != nil {
+		t.Fatalf("expected nil artifacts for empty projected refs, got %#v", artifacts)
+	}
+
+	// Without a placement namespace the fallback reads projectedRefs[0]; an empty
+	// projected slice must be rejected before that indexing happens.
+	instance.Status.Placement.Namespace = ""
+	if _, err := renderVaultExternalSecretArtifacts(instance, "clusters/local-dev/projects/demo/orders-db", sourceRefs, nil); err != nil {
+		t.Fatalf("renderVaultExternalSecretArtifacts with empty projected refs and no placement namespace returned error: %v", err)
+	}
+}
+
 func TestRenderExternalSecretArtifactsVaultProvider(t *testing.T) {
 	instance := &platformv1alpha1.ServiceInstance{}
 	instance.Name = "orders-db"
