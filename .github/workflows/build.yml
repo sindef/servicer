@@ -36,7 +36,7 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24.11.0"
           cache: npm
@@ -446,7 +446,7 @@ jobs:
           path: servicer-install-${{ github.ref_name }}.yaml
 
       - name: Attach install manifest to GitHub release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
         with:
           files: servicer-install-${{ github.ref_name }}.yaml
 
@@ -498,7 +498,7 @@ jobs:
           exit 1
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
 
       - name: Scan image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
