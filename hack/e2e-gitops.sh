@@ -60,6 +60,18 @@ kubectl config use-context "kind-${CLUSTER}" >/dev/null
 kubectl apply -f config/crd/bases
 kubectl wait --for=condition=Established crd --all --timeout=90s
 kubectl apply -k config/samples
+
+# The sample ClusterTarget points at an empty placeholder kubeconfig, so the
+# manager would keep the target in PendingCredentials and demo-prod would stay
+# PendingPlacement forever. Point the connection Secret at this cluster (same
+# patch pattern as hack/demo-setup.sh and hack/e2e-backup-restore.sh). The
+# manager runs on the host, so the kind kubeconfig server address is reachable.
+kind get kubeconfig --name "${CLUSTER}" > .e2e/local-dev-kubeconfig
+kubectl create secret generic local-dev-kubeconfig \
+  --namespace servicer-system \
+  --from-file=kubeconfig=.e2e/local-dev-kubeconfig \
+  --dry-run=client -o yaml | kubectl apply -f -
+
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.3/manifests/install.yaml
 kubectl wait -n argocd --for=condition=Available deploy/argocd-repo-server --timeout=180s
@@ -82,7 +94,11 @@ MANAGER_PID="$!"
 trap 'kill "${MANAGER_PID}" >/dev/null 2>&1 || true' EXIT
 
 wait_for_jsonpath "tenant/demo" "{.status.phase}" "Ready"
-wait_for_jsonpath "project/demo-prod" "{.status.phase}" "Ready"
+# The target validates and then reconciles the operator packages required by the
+# published ServiceClasses, so allow the first ClusterTarget status update to
+# take longer than the default two minutes before failing.
+wait_for_jsonpath "clustertarget/local-dev" "{.status.reachable}" "true" 300
+wait_for_jsonpath "project/demo-prod" "{.status.phase}" "Ready" 300
 wait_for_jsonpath "serviceclass/namespace" "{.status.phase}" "Ready"
 wait_for_jsonpath "serviceplan/namespace-team" "{.status.phase}" "Ready"
 
