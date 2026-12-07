@@ -52,9 +52,12 @@ directory, or a `SERVICER-LICENSE` / `THIRD_PARTY_NOTICES.md` copy that no
 longer matches the repository file. The `Release hygiene` workflow
 (`.github/workflows/release-hygiene.yml`) regenerates it, and fails when
 `dist/THIRD_PARTY_LICENSES/` would change. It runs weekly and on demand;
-dispatching it on `master` with `refresh=true` commits the refreshed bundle.
-Refresh locally with `./hack/generate-third-party-licenses.sh` and commit the
-result when the machine has registry access.
+dispatching it on `master` with `refresh=true` re-runs
+`hack/check-license-bundle.py` against the regenerated tree and opens a pull
+request with the refreshed bundle instead of committing it to `master`, so the
+legal artifact is reviewed before it lands. Refresh locally with
+`./hack/generate-third-party-licenses.sh` and commit the result when the machine
+has registry access.
 
 Known license families in the current web dependency tree are permissive:
 MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, and Python-2.0.
