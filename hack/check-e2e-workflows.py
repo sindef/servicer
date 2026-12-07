@@ -14,6 +14,10 @@ when:
 * `.github/workflows/build.yml` accepts pull requests for a branch set its
   `push` trigger does not cover, so post-merge commits on those branches skip
   validation.
+* a KinD e2e script waits for a `project/...` phase without populating the
+  sample `local-dev-kubeconfig` Secret, which leaves the ClusterTarget in
+  PendingCredentials and the Project in PendingPlacement forever (the samples
+  ship an empty placeholder kubeconfig).
 
 Run it from the repository root: `python3 hack/check-e2e-workflows.py`.
 """
@@ -36,6 +40,11 @@ def e2e_scripts(root: Path) -> list[str]:
 def workflows(root: Path) -> dict[str, str]:
     directory = root / ".github" / "workflows"
     return {path.name: path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.yml"))}
+
+
+def waits_for_project(text: str) -> bool:
+    """True when a script blocks on a Project reaching the expected phase."""
+    return bool(re.search(r"wait_for_jsonpath\s+[\"']?project/", text))
 
 
 def invoked_script(text: str) -> list[str]:
@@ -157,6 +166,13 @@ def main(argv: list[str]) -> int:
         release_gate_jobs[match.group(1)] = job_id
 
     for script in scripts:
+        text = (root / "hack" / script).read_text(encoding="utf-8")
+        if waits_for_project(text) and "local-dev-kubeconfig" not in text:
+            errors.append(
+                f"hack/{script} waits for a Project phase but never populates the "
+                "local-dev-kubeconfig Secret; the sample ClusterTarget would stay in "
+                "PendingCredentials and the Project in PendingPlacement"
+            )
         callers = {
             name: text
             for name, text in files.items()
