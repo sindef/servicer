@@ -10,7 +10,10 @@ when:
   missing a `workflow_call` trigger;
 * `.github/workflows/build.yml` does not trigger on `v*` tags, does not call
   that workflow from a job conditioned on a tag push, or lets
-  `publish-install-manifest` / `release-security` run without needing that job.
+  `publish-install-manifest` / `release-security` run without needing that job;
+* `.github/workflows/build.yml` accepts pull requests for a branch set its
+  `push` trigger does not cover, so post-merge commits on those branches skip
+  validation.
 
 Run it from the repository root: `python3 hack/check-e2e-workflows.py`.
 """
@@ -44,6 +47,27 @@ def invoked_script(text: str) -> list[str]:
             continue
         found.extend(re.findall(r"hack/(e2e-[A-Za-z0-9._-]+\.sh)", stripped))
     return found
+
+
+def trigger_branches(text: str, event: str) -> list[str]:
+    """Branches listed by an inline `branches: [...]` filter of one `on:` event."""
+    in_on = False
+    current = None
+    for line in text.splitlines():
+        if line == "on:":
+            in_on = True
+            continue
+        if not in_on:
+            continue
+        if line and not line.startswith(" "):
+            break  # next top-level key ends the `on:` mapping
+        match = re.match(r"^  ([A-Za-z_]+):\s*$", line)
+        if match:
+            current = match.group(1)
+            continue
+        if current == event and re.match(r"^    branches:", line):
+            return re.findall(r"""["']([^"']+)["']""", line)
+    return []
 
 
 def job_blocks(build_text: str) -> dict[str, str]:
@@ -105,6 +129,19 @@ def main(argv: list[str]) -> int:
     build_jobs = job_blocks(build_text)
     if not re.search(r"^    tags:\s*\[.*v\*.*\]\s*$", build_text, re.MULTILINE):
         errors.append(f"{BUILD_WORKFLOW} does not trigger on `v*` tags")
+
+    push_branches = trigger_branches(build_text, "push")
+    uncovered = [
+        branch
+        for branch in trigger_branches(build_text, "pull_request")
+        if branch not in push_branches
+    ]
+    if uncovered:
+        errors.append(
+            f"{BUILD_WORKFLOW} accepts pull requests for {', '.join(uncovered)} but its "
+            f"`push` trigger covers only {', '.join(push_branches) or 'no branches'}; "
+            "post-merge commits on those branches would skip validation"
+        )
 
     # Workflow file name -> job id in build.yml that calls it for a tag push.
     release_gate_jobs: dict[str, str] = {}
