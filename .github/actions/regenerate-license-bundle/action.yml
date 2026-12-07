@@ -1,0 +1,29 @@
+name: Regenerate third-party license bundle
+description: >
+  Installs the Go and Node toolchains hack/generate-third-party-licenses.sh
+  needs and rewrites dist/THIRD_PARTY_LICENSES from the resolved Go module and
+  npm package trees. Used by both jobs of the Release hygiene workflow so the
+  read-only drift check and the pull-request refresh path regenerate the bundle
+  the same way.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        # Keep in sync with the `go` directive in go.mod.
+        go-version: "1.27.4"
+        cache: true
+        cache-dependency-path: go.sum
+
+    - name: Set up Node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      with:
+        node-version: "24.11.0"
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    - name: Regenerate third-party license bundle
+      shell: bash
+      run: ./hack/generate-third-party-licenses.sh

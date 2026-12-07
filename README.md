@@ -399,7 +399,10 @@ python3 hack/check-license-bundle.py
 
 The `Release hygiene` workflow runs the same generator weekly and fails when the
 committed bundle drifts from its output. Dispatch that workflow on `master` with
-`refresh=true` to commit a refreshed bundle from CI.
+`refresh=true` to regenerate the bundle from CI, re-check the regenerated tree
+with `hack/check-license-bundle.py`, and open a pull request against `master`.
+The workflow never commits the bundle to `master` itself: the license bundle is
+a legal artifact, so it lands through review like any other change.
 
 ## Additional docs
 

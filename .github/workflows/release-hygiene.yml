@@ -14,8 +14,15 @@ name: Release hygiene
 #   * schedule: weekly regeneration; the job fails when the committed bundle
 #     drifts from the generator output.
 #   * workflow_dispatch: same check on demand.
-#   * workflow_dispatch with refresh=true: regenerate, commit and push the
-#     bundle to master so the check passes again.
+#   * workflow_dispatch with refresh=true: regenerate the bundle, re-verify the
+#     regenerated tree and open a pull request against master.
+#
+# The bundle is a legal artifact for the released binaries and images, so the
+# refresh path never commits or pushes to master. It pushes a dedicated refresh
+# branch and opens a pull request, and it re-runs the registry-free bundle gate
+# against the regenerated tree first, so a generator change that drops or omits
+# a dependency's license file fails the job instead of reaching review as a
+# plausible-looking diff.
 #
 # Refresh locally with ./hack/generate-third-party-licenses.sh and commit the
 # result when the machine running the check has registry access.
@@ -26,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       refresh:
-        description: "Regenerate dist/THIRD_PARTY_LICENSES and commit it to master"
+        description: "Regenerate dist/THIRD_PARTY_LICENSES and open a pull request against master"
         type: boolean
         default: false
 
@@ -40,12 +47,16 @@ concurrency:
 jobs:
   licenses:
     name: Third-party license bundle
+    # The read-only path: weekly schedule and on-demand drift check. The
+    # refresh dispatch below regenerates and re-verifies the same tree, then
+    # asks for review instead of writing to master.
+    if: ${{ inputs.refresh != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      # Write is used only by the refresh dispatch path below, which commits the
-      # regenerated bundle back to master.
-      contents: write
+      # Read-only. The refresh job below is the only one that may write, and
+      # only to the refresh branch it pushes.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -55,23 +66,8 @@ jobs:
         # below rewrites and diffs it.
         run: python3 hack/check-license-bundle.py
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          # Keep in sync with the `go` directive in go.mod.
-          go-version: "1.27.4"
-          cache: true
-          cache-dependency-path: go.sum
-
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: "24.11.0"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
       - name: Regenerate third-party license bundle
-        run: ./hack/generate-third-party-licenses.sh
+        uses: ./.github/actions/regenerate-license-bundle
 
       - name: Stage regenerated bundle
         run: git add -A -- dist/THIRD_PARTY_LICENSES
@@ -90,27 +86,15 @@ jobs:
           echo "::warning::dist/THIRD_PARTY_LICENSES differs from the generated bundle."
 
       - name: Fail when the committed bundle is stale
-        if: ${{ steps.drift.outputs.changed == 'true' && inputs.refresh != true }}
+        if: ${{ steps.drift.outputs.changed == 'true' }}
         run: |
           echo "::error::dist/THIRD_PARTY_LICENSES does not match hack/generate-third-party-licenses.sh."
-          echo "Run ./hack/generate-third-party-licenses.sh on a machine with registry access and commit"
-          echo "the result, or dispatch this workflow with refresh=true on master."
+          echo "Run ./hack/generate-third-party-licenses.sh on a machine with registry access and open"
+          echo "a pull request with the result, or dispatch this workflow with refresh=true on master,"
+          echo "which opens the refresh pull request for review."
           echo "If the generator reported unapproved missing license files, review them and extend the"
           echo "approved exception set in hack/generate-third-party-licenses.sh before refreshing."
           exit 1
-
-      - name: Commit refreshed bundle
-        if: ${{ inputs.refresh == true && steps.drift.outputs.changed == 'true' }}
-        run: |
-          set -euo pipefail
-          if [ "${GITHUB_REF_NAME}" != "master" ]; then
-            echo "::error::refresh=true is only supported on master (got ${GITHUB_REF_NAME})."
-            exit 1
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(licenses): refresh third-party license bundle"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Upload generated bundle
         if: always()
@@ -120,3 +104,102 @@ jobs:
           path: dist/THIRD_PARTY_LICENSES
           if-no-files-found: error
           retention-days: 14
+
+  refresh:
+    name: Refresh bundle pull request
+    # Dispatch-only. This is the single job in the repository that can write,
+    # and it can only write a dedicated refresh branch plus the pull request
+    # that asks a human to review and merge the legal artifact change.
+    if: ${{ inputs.refresh == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # push the refresh branch
+      pull-requests: write # open or update the refresh pull request
+    env:
+      BASE_BRANCH: master
+      REFRESH_BRANCH: license-bundle-refresh
+      REFRESH_TITLE: "chore(licenses): refresh third-party license bundle"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Check committed bundle consistency
+        run: python3 hack/check-license-bundle.py
+
+      - name: Regenerate third-party license bundle
+        uses: ./.github/actions/regenerate-license-bundle
+
+      - name: Re-verify the regenerated bundle
+        # The committed-bundle gate above runs before regeneration, so it cannot
+        # see what the generator just produced. Re-run it against the
+        # regenerated tree: a generator change that stops copying a license
+        # file, writes an empty directory or leaves a manifest row without a
+        # license directory fails here instead of landing on master unreviewed.
+        run: python3 hack/check-license-bundle.py
+
+      - name: Fail when the refresh adds missing license files
+        # The generator records Go modules it found no license file for instead
+        # of failing, and the gate above accepts those rows. Compare the
+        # regenerated list with the committed one so a dependency's license text
+        # cannot silently move into the missing list during a refresh.
+        run: python3 hack/check-license-bundle-refresh.py --baseline-rev HEAD
+
+      - name: Commit refreshed bundle to the refresh branch
+        id: branch
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_NAME}" != "${BASE_BRANCH}" ]; then
+            echo "::error::refresh=true is only supported on ${BASE_BRANCH} (got ${GITHUB_REF_NAME})."
+            exit 1
+          fi
+          git add -A -- dist/THIRD_PARTY_LICENSES
+          if git diff --cached --quiet -- dist/THIRD_PARTY_LICENSES; then
+            echo "changed=false" >>"${GITHUB_OUTPUT}"
+            echo "Committed bundle already matches the generated output; nothing to refresh."
+            exit 0
+          fi
+          echo "changed=true" >>"${GITHUB_OUTPUT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "${REFRESH_BRANCH}"
+          git commit -m "${REFRESH_TITLE}"
+          # Force update so repeated dispatches refresh the same review branch
+          # instead of piling up branches. Nothing here touches master.
+          git push --force origin "HEAD:refs/heads/${REFRESH_BRANCH}"
+
+      - name: Open pull request for the refreshed bundle
+        if: ${{ steps.branch.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          body="$(mktemp)"
+          {
+            echo "Regenerated \`dist/THIRD_PARTY_LICENSES/\` with \`./hack/generate-third-party-licenses.sh\` from the \`Release hygiene\` refresh dispatch."
+            echo
+            echo "The workflow re-ran \`hack/check-license-bundle.py\` against the regenerated tree and"
+            echo "refused to open this pull request when the bundle was inconsistent or when a module's"
+            echo "license file went missing. That does not replace review: this bundle is a legal"
+            echo "artifact for the released binaries and container images."
+            echo
+            echo "Review the license and notice changes as a legal artifact change. If the diff drops a"
+            echo "dependency's license text, fix \`hack/generate-third-party-licenses.sh\` or extend the"
+            echo "reviewed exception set instead of merging."
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo '```'
+            git --no-pager show --stat --oneline HEAD | tail -n 20
+            echo '```'
+          } >"${body}"
+          existing="$(gh pr list --head "${REFRESH_BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${existing}" ]; then
+            gh pr edit "${existing}" --title "${REFRESH_TITLE}" --body-file "${body}"
+            echo "Updated pull request #${existing}."
+          else
+            gh pr create \
+              --base "${BASE_BRANCH}" \
+              --head "${REFRESH_BRANCH}" \
+              --title "${REFRESH_TITLE}" \
+              --body-file "${body}"
+          fi
