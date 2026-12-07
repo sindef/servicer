@@ -15,6 +15,8 @@ What it does:
 
 Notes:
   - backs up Servicer control-plane objects and selected runtime state
+  - skips namespace-generated objects (kube-root-ca.crt ConfigMap, default
+    ServiceAccount); the namespace controller recreates them in the target
   - not full etcd backup
   - does not replace cluster/etcd backup for workloads, PVs, node state, or third-party operators
   - Git-backed delivery repositories are the source of truth for production artifacts
@@ -73,8 +75,48 @@ sys.stdout.write("\n")
 PY
 )"
 
+# The namespace controller creates a kube-root-ca.crt ConfigMap and a default
+# ServiceAccount in every namespace. They are cluster-generated, not control
+# plane state: restoring the ConfigMap would overwrite the target cluster's CA
+# bundle, and applying either one against a namespace that was created moments
+# ago can race that controller (kubectl apply sees the object as missing, takes
+# the create path and fails with AlreadyExists). Drop them on backup and on
+# restore, so backups written before this filter existed still restore.
+GENERATED_PY="$(cat <<'PY'
+import json, sys
+
+GENERATED = {
+    ("ConfigMap", "kube-root-ca.crt"),
+    ("ServiceAccount", "default"),
+}
+
+def generated(item):
+    if not isinstance(item, dict):
+        return False
+    name = (item.get("metadata") or {}).get("name")
+    return (item.get("kind"), name) in GENERATED
+
+raw = sys.stdin.read()
+payload = json.loads(raw) if raw.strip() else {"apiVersion": "v1", "kind": "List", "items": []}
+if isinstance(payload, dict) and payload.get("kind") == "List":
+    payload = {
+        "apiVersion": payload.get("apiVersion", "v1"),
+        "kind": "List",
+        "items": [item for item in payload.get("items", []) if not generated(item)],
+    }
+elif generated(payload):
+    payload = {"apiVersion": "v1", "kind": "List", "items": []}
+json.dump(payload, sys.stdout, indent=2, sort_keys=True)
+sys.stdout.write("\n")
+PY
+)"
+
+strip_generated() {
+  python3 -c "$GENERATED_PY"
+}
+
 sanitize_json() {
-  python3 -c "$SANITIZE_PY"
+  python3 -c "$SANITIZE_PY" | strip_generated
 }
 
 backup_resources() {
@@ -156,6 +198,7 @@ has_items() {
 
 restore_dir() {
   local input_dir="$1"
+  local file filtered
   [[ -d "$input_dir" ]] || {
     echo "backup dir not found: $input_dir" >&2
     exit 1
@@ -170,9 +213,15 @@ restore_dir() {
   # A fresh cluster has no servicer-system namespace yet.
   kubectl create namespace servicer-system --dry-run=client -o yaml | kubectl apply -f -
   for file in "$input_dir"/namespaces/servicer-system/*.json; do
-    has_items "$file" || continue
-    echo "applying servicer-system/$(basename "$file")"
-    kubectl apply -f "$file"
+    # Filter through a temp file: backups taken before the generated-object
+    # skip landed still carry kube-root-ca.crt and the default ServiceAccount.
+    filtered="$(mktemp)"
+    strip_generated <"$file" >"$filtered"
+    if has_items "$filtered"; then
+      echo "applying servicer-system/$(basename "$file")"
+      kubectl apply -f "$filtered"
+    fi
+    rm -f "$filtered"
   done
   for file in "$input_dir"/namespaces/argocd/*.json; do
     has_items "$file" || continue

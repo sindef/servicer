@@ -139,7 +139,7 @@ The permission boundaries above are derived from current API usage in `internal/
 
 ## Control-Plane Backup and Restore
 
-The nightly `servicer-control-plane-backup` CronJob (from `config/backup/`) writes sanitized control-plane snapshots to the `servicer-control-plane-backups` PVC under `/backups/servicer-<UTC timestamp>/`.
+The nightly `servicer-control-plane-backup` CronJob (from `config/backup/`) writes sanitized control-plane snapshots to the `servicer-control-plane-backups` PVC under `/backups/servicer-<UTC timestamp>/`. Snapshots skip the namespace-generated `kube-root-ca.crt` ConfigMap and `default` ServiceAccount: the namespace controller recreates them in the target cluster, and restoring the ConfigMap would overwrite the target cluster's CA bundle.
 
 The restore Job is deliberately not part of the base install. `deploy/` renders only the CronJob, its ServiceAccount/RBAC, and the PVC; the Job lives in the opt-in `config/backup/restore` overlay because its command fails on purpose until an operator points it at a real backup directory. `hack/manifest-policy.sh` fails if a base render ever contains the restore Job or its `BACKUP_PATH` placeholder again.
 
@@ -167,6 +167,8 @@ kubectl -n servicer-system delete job servicer-control-plane-restore
 ```
 
 The render helper rejects the placeholder path, relative segments, and anything outside `/backups`. The Job re-checks that `BACKUP_PATH` is an existing `/backups/servicer-*` directory on the PVC before restoring, then deletes nothing: remove the finished Job yourself once the logs look right.
+
+Restore also drops the namespace-generated `kube-root-ca.crt` ConfigMap and `default` ServiceAccount before applying anything, including for backups written before that filter existed. Applying them to a freshly created `servicer-system` namespace races the namespace controller and fails the whole restore with `AlreadyExists`.
 
 Workstation fallback: if you copied a backup directory off the PVC, run `./hack/control-plane-backup.sh restore <dir>` directly against the target cluster.
 
