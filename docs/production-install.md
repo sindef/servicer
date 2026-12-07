@@ -149,9 +149,11 @@ The backups PVC is only mounted by the backup CronJob, so list it from a one-sho
 
 ```bash
 kubectl -n servicer-system run backup-ls --rm -it --restart=Never \
-  --image=ghcr.io/sindef/servicer-tools:v0.1.0 -- \
-  sh -c 'ls -1 /backups'
+  --image=ghcr.io/sindef/servicer-tools:v0.1.0 \
+  --command -- ls -1 /backups
 ```
+
+`--command` is required. The tools image is built with `ENTRYPOINT ["/bin/bash"]` (`Containerfile.tools`), and arguments after a bare `--` populate the container `args` field rather than replacing that entrypoint. The pod would then start as `bash sh -c 'ls -1 /backups'`, and bash would treat `sh` as the name of a script file and fail. `--command -- …` writes the arguments to the container `command` field instead, which replaces the image entrypoint and runs `ls` directly. The same applies to `-- /bin/bash -c '…'`; it becomes `bash /bin/bash -c …` and fails the same way. The restore Job avoids this by setting `command:` explicitly in the manifest.
 
 ### Restore from a backup
 
