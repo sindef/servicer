@@ -61,6 +61,12 @@ jobs:
         # or when the `v*` tag release jobs can publish without that suite.
         run: python3 hack/check-e2e-workflows.py
 
+      - name: Validate control-plane backup filter
+        # Offline check for the namespace-generated objects (kube-root-ca.crt,
+        # default ServiceAccount) that must never be backed up or restored.
+        # The KinD e2e only fails when its apply/create race is lost.
+        run: python3 hack/check-control-plane-backup.py
+
       - name: Go test
         run: go test -race -coverprofile=coverage.out ./...
 
