@@ -419,7 +419,10 @@ func (s *Server) handleDeleteTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	existing.Annotations["servicer.io/deleted-by"] = actor.Name
 	existing.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-	_ = s.client.Update(r.Context(), &existing)
+	if err := s.client.Update(r.Context(), &existing); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.client.Delete(r.Context(), &existing); err != nil {
 		writeError(w, err)
 		return
@@ -443,7 +446,10 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	existing.Annotations["servicer.io/deleted-by"] = actor.Name
 	existing.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-	_ = s.client.Update(r.Context(), &existing)
+	if err := s.client.Update(r.Context(), &existing); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.client.Delete(r.Context(), &existing); err != nil {
 		writeError(w, err)
 		return
@@ -467,7 +473,10 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 	}
 	existing.Annotations["servicer.io/deleted-by"] = actor.Name
 	existing.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-	_ = s.client.Update(r.Context(), &existing)
+	if err := s.client.Update(r.Context(), &existing); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.client.Delete(r.Context(), &existing); err != nil {
 		writeError(w, err)
 		return
