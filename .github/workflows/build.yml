@@ -38,7 +38,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "24.11.0"
+          # Keep in sync with the `node:26-alpine` builder stage in
+          # Containerfile.web. The frontend steps below (npm ci, lint,
+          # test:unit, axe/Playwright, build, build:budget) must run on the same
+          # Node major that compiles the shipped SPA, or CI could pass on a
+          # runtime the released image never uses. hack/check-node-version.py
+          # enforces the match.
+          node-version: "26"
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -66,6 +72,12 @@ jobs:
         # default ServiceAccount) that must never be backed up or restored.
         # The KinD e2e only fails when its apply/create race is lost.
         run: python3 hack/check-control-plane-backup.py
+
+      - name: Validate frontend runtime matches web image
+        # Fails when the Node major used by the frontend steps below drifts from
+        # the `node:<major>-alpine` builder in Containerfile.web that compiles
+        # and ships the SPA.
+        run: python3 hack/check-node-version.py
 
       - name: Validate external host consistency
         # The Ingress host, SERVICER_AUTH_EXTERNAL_BASE_URL and
