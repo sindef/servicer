@@ -147,7 +147,10 @@ func (s *Server) handleDeleteNamespaceClaim(w http.ResponseWriter, r *http.Reque
 		}
 		claim.Annotations["servicer.io/deleted-by"] = actor.Name
 		claim.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-		_ = s.client.Update(r.Context(), &claim)
+		if err := s.client.Update(r.Context(), &claim); err != nil {
+			writeError(w, err)
+			return
+		}
 		if err := s.client.Delete(r.Context(), &claim); err != nil {
 			writeError(w, err)
 			return
@@ -174,7 +177,10 @@ func (s *Server) handleDeleteNamespaceClaim(w http.ResponseWriter, r *http.Reque
 	}
 	instance.Annotations["servicer.io/deleted-by"] = actor.Name
 	instance.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-	_ = s.client.Update(r.Context(), &instance)
+	if err := s.client.Update(r.Context(), &instance); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.client.Delete(r.Context(), &instance); err != nil {
 		writeError(w, err)
 		return
@@ -496,7 +502,10 @@ func (s *Server) handleDeleteProductRequest(w http.ResponseWriter, r *http.Reque
 	}
 	instance.Annotations["servicer.io/deleted-by"] = actor.Name
 	instance.Annotations["servicer.io/deleted-at"] = time.Now().UTC().Format(time.RFC3339)
-	_ = s.client.Update(r.Context(), &instance)
+	if err := s.client.Update(r.Context(), &instance); err != nil {
+		writeError(w, err)
+		return
+	}
 	if err := s.client.Delete(r.Context(), &instance); err != nil {
 		writeError(w, err)
 		return
