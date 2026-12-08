@@ -15,10 +15,10 @@ spec:
   ingressClassName: nginx
   tls:
     - hosts:
-        - servicer.company.tld
+        - servicer.example.com
       secretName: servicer-tls
   rules:
-    - host: servicer.company.tld
+    - host: servicer.example.com
       http:
         paths:
           - path: /

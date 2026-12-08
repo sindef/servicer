@@ -158,7 +158,7 @@ Then open:
 http://localhost:8080
 ```
 
-For production ingress, replace the sample host and `SERVICER_AUTH_EXTERNAL_BASE_URL` before rollout. The tagged install manifest includes placeholder values such as `servicer.example.com`; those are not production defaults.
+For production ingress, replace the sample host `servicer.example.com` in `deploy/ingress.yaml`, and the same host in `SERVICER_AUTH_EXTERNAL_BASE_URL` (BFF) and `SERVICER_EXTERNAL_URL` (manager), before rollout. The tagged install manifest includes those placeholder values; they are not production defaults. See [Production Install](docs/production-install.md) for the exact fields.
 
 ## Demo environment
 

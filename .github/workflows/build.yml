@@ -67,6 +67,12 @@ jobs:
         # The KinD e2e only fails when its apply/create race is lost.
         run: python3 hack/check-control-plane-backup.py
 
+      - name: Validate external host consistency
+        # The Ingress host, SERVICER_AUTH_EXTERNAL_BASE_URL and
+        # SERVICER_EXTERNAL_URL must name one host, and the install docs must
+        # name the fields to edit. `kubectl kustomize` accepts drift silently.
+        run: python3 hack/check-external-host.py
+
       - name: Go test
         run: go test -race -coverprofile=coverage.out ./...
 
