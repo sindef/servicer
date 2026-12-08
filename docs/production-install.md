@@ -13,9 +13,13 @@ Servicer production installs use the `deploy/` kustomization. The install assume
 
 Before applying `deploy/`, replace these values:
 
-- `deploy/ingress.yaml`: set the production host, `ingressClassName`, TLS Secret, and certificate issuer
-- `deploy/bff.yaml`: replace `https://servicer.example.com` with the production external URL
-- `deploy/manager.yaml`: replace `https://servicer.example.com` in `SERVICER_EXTERNAL_URL` with the same production external URL
+- the external host placeholder `servicer.example.com`. It appears in exactly three places, and all three must become the same production host:
+  - `deploy/ingress.yaml`: `spec.rules[].host` and the matching `spec.tls[].hosts[]` entry
+  - `deploy/bff.yaml`: `SERVICER_AUTH_EXTERNAL_BASE_URL` (as `https://<production host>`)
+  - `deploy/manager.yaml`: `SERVICER_EXTERNAL_URL` (as `https://<production host>`)
+
+  The BFF generates OIDC callback and logout redirects from its value, and the manager generates namespace `grant-access` kubeconfigs from its value. If any of them still names the placeholder while the Ingress serves the real host, login callbacks and handed-out kubeconfigs point at a host the Ingress does not serve. `hack/check-external-host.py` fails the build when these three values disagree or when this document stops naming the fields to edit.
+- `deploy/ingress.yaml`: set `ingressClassName`, TLS Secret, and certificate issuer
 - create `servicer-bff-session` with a randomly generated signing secret
 - create or update `servicer-delivery-repo` with the Git repository URL, known hosts, and deploy key
 - configure login throttling settings and any compensating edge controls
