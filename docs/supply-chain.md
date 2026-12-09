@@ -23,6 +23,9 @@ Release controls:
 - Trivy image scans for every release image
 - BuildKit SBOM and provenance generation for every image
 - keyless cosign signing for tagged release images
+- image tags publish only after the KinD e2e release gate: the `v*` tag image
+  jobs need the four e2e jobs and check their results, so a failing suite
+  leaves no versioned tag to pull (`hack/check-e2e-workflows.py` enforces it)
 - multi-architecture images for `linux/amd64` and `linux/arm64`
 - checksum verification for downloaded Helm and kubectl binaries in Containerfiles
 

@@ -169,7 +169,19 @@ jobs:
   build-bff:
     name: Build & push bff image
     runs-on: ubuntu-latest
-    needs: validate
+    needs:
+      - validate
+      - e2e-gitops
+      - e2e-backup-restore
+      - e2e-upgrade
+      - e2e-product-operators
+    # Publish gate for `v*` tags: the tag-only e2e jobs above are skipped on
+    # pull requests and branch pushes, so `!cancelled()` plus the explicit
+    # result checks keep this job runnable there while blocking the push on a
+    # tag until every KinD suite passed. Without it, `type=semver` and
+    # `type=ref,event=tag` publish pullable version tags before the gate runs.
+    # hack/check-e2e-workflows.py enforces this guard.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (!startsWith(github.ref, 'refs/tags/v') || (needs['e2e-gitops'].result == 'success' && needs['e2e-backup-restore'].result == 'success' && needs['e2e-upgrade'].result == 'success' && needs['e2e-product-operators'].result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -217,7 +229,19 @@ jobs:
   build-manager:
     name: Build & push manager image
     runs-on: ubuntu-latest
-    needs: validate
+    needs:
+      - validate
+      - e2e-gitops
+      - e2e-backup-restore
+      - e2e-upgrade
+      - e2e-product-operators
+    # Publish gate for `v*` tags: the tag-only e2e jobs above are skipped on
+    # pull requests and branch pushes, so `!cancelled()` plus the explicit
+    # result checks keep this job runnable there while blocking the push on a
+    # tag until every KinD suite passed. Without it, `type=semver` and
+    # `type=ref,event=tag` publish pullable version tags before the gate runs.
+    # hack/check-e2e-workflows.py enforces this guard.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (!startsWith(github.ref, 'refs/tags/v') || (needs['e2e-gitops'].result == 'success' && needs['e2e-backup-restore'].result == 'success' && needs['e2e-upgrade'].result == 'success' && needs['e2e-product-operators'].result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -265,7 +289,19 @@ jobs:
   build-syncer:
     name: Build & push syncer image
     runs-on: ubuntu-latest
-    needs: validate
+    needs:
+      - validate
+      - e2e-gitops
+      - e2e-backup-restore
+      - e2e-upgrade
+      - e2e-product-operators
+    # Publish gate for `v*` tags: the tag-only e2e jobs above are skipped on
+    # pull requests and branch pushes, so `!cancelled()` plus the explicit
+    # result checks keep this job runnable there while blocking the push on a
+    # tag until every KinD suite passed. Without it, `type=semver` and
+    # `type=ref,event=tag` publish pullable version tags before the gate runs.
+    # hack/check-e2e-workflows.py enforces this guard.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (!startsWith(github.ref, 'refs/tags/v') || (needs['e2e-gitops'].result == 'success' && needs['e2e-backup-restore'].result == 'success' && needs['e2e-upgrade'].result == 'success' && needs['e2e-product-operators'].result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -313,7 +349,19 @@ jobs:
   build-web:
     name: Build & push web image
     runs-on: ubuntu-latest
-    needs: validate
+    needs:
+      - validate
+      - e2e-gitops
+      - e2e-backup-restore
+      - e2e-upgrade
+      - e2e-product-operators
+    # Publish gate for `v*` tags: the tag-only e2e jobs above are skipped on
+    # pull requests and branch pushes, so `!cancelled()` plus the explicit
+    # result checks keep this job runnable there while blocking the push on a
+    # tag until every KinD suite passed. Without it, `type=semver` and
+    # `type=ref,event=tag` publish pullable version tags before the gate runs.
+    # hack/check-e2e-workflows.py enforces this guard.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (!startsWith(github.ref, 'refs/tags/v') || (needs['e2e-gitops'].result == 'success' && needs['e2e-backup-restore'].result == 'success' && needs['e2e-upgrade'].result == 'success' && needs['e2e-product-operators'].result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -361,7 +409,19 @@ jobs:
   build-tools:
     name: Build & push tools image
     runs-on: ubuntu-latest
-    needs: validate
+    needs:
+      - validate
+      - e2e-gitops
+      - e2e-backup-restore
+      - e2e-upgrade
+      - e2e-product-operators
+    # Publish gate for `v*` tags: the tag-only e2e jobs above are skipped on
+    # pull requests and branch pushes, so `!cancelled()` plus the explicit
+    # result checks keep this job runnable there while blocking the push on a
+    # tag until every KinD suite passed. Without it, `type=semver` and
+    # `type=ref,event=tag` publish pullable version tags before the gate runs.
+    # hack/check-e2e-workflows.py enforces this guard.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (!startsWith(github.ref, 'refs/tags/v') || (needs['e2e-gitops'].result == 'success' && needs['e2e-backup-restore'].result == 'success' && needs['e2e-upgrade'].result == 'success' && needs['e2e-product-operators'].result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -408,9 +468,12 @@ jobs:
 
 
   # Tag-release gate. Every KinD e2e suite in hack/e2e-*.sh must pass before a
-  # `v*` tag publishes anything: publish-install-manifest and release-security
-  # depend on these jobs, so a failing GitOps delivery, backup/restore, upgrade
-  # or product operator run blocks the install manifest and the signed images.
+  # `v*` tag publishes anything: the five image jobs, publish-install-manifest
+  # and release-security depend on these jobs, so a failing GitOps delivery,
+  # backup/restore, upgrade or product operator run blocks the versioned image
+  # tags as well as the install manifest and the cosign signatures. The image
+  # jobs keep a `!cancelled()` guard so their `needs` on these tag-only jobs do
+  # not skip them on pull requests and branch pushes.
   # Each job reuses the standalone workflow, so the scheduled, pull request and
   # release runs execute exactly the same script.
   e2e-gitops:

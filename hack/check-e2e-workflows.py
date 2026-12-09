@@ -14,6 +14,10 @@ when:
 * `.github/workflows/build.yml` accepts pull requests for a branch set its
   `push` trigger does not cover, so post-merge commits on those branches skip
   validation.
+* an image job (`docker/build-push-action`) in `.github/workflows/build.yml`
+  can push `type=semver` / `type=ref,event=tag` tags on a `v*` tag before the
+  KinD suites passed, because it does not need the e2e jobs or its job-level
+  `if:` drops the result checks that keep it runnable on pull requests.
 * a KinD e2e script waits for a `project/...` phase without populating the
   sample `local-dev-kubeconfig` Secret, which leaves the ClusterTarget in
   PendingCredentials and the Project in PendingPlacement forever (the samples
@@ -30,6 +34,7 @@ import sys
 from pathlib import Path
 
 TAG_RELEASE_JOBS = ("publish-install-manifest", "release-security")
+IMAGE_PUSH_ACTION = "docker/build-push-action"
 BUILD_WORKFLOW = "build.yml"
 
 
@@ -111,6 +116,19 @@ def job_needs(block: str) -> list[str]:
         for line in listed.group(1).splitlines()
         if line.strip().startswith("- ")
     ]
+
+
+def job_condition(block: str) -> str:
+    """Job-level `if:` expression of a build.yml job block ("" when absent)."""
+    match = re.search(r"^    if:\s*(.+?)\s*$", block, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def checks_result(condition: str, job_id: str) -> bool:
+    """True when `condition` inspects `needs.<job_id>.result`."""
+    dotted = rf"needs\.{re.escape(job_id)}\s*\.result"
+    indexed = rf"needs\s*\[\s*['\"]{re.escape(job_id)}['\"]\s*\]\s*\.result"
+    return bool(re.search(dotted, condition) or re.search(indexed, condition))
 
 
 def main(argv: list[str]) -> int:
@@ -206,6 +224,35 @@ def main(argv: list[str]) -> int:
             errors.append(
                 f"{BUILD_WORKFLOW} job `{job_id}` can publish without the e2e gate; "
                 f"add these to its needs: {', '.join(missing)}"
+            )
+
+    # Image jobs publish `type=semver` and `type=ref,event=tag` tags, so on a
+    # `v*` tag they must wait for the same gate as the manifest and signatures.
+    # `needs` alone would also skip them on pull requests (the e2e jobs are
+    # tag-only), so the job-level `if:` has to keep them runnable there while
+    # still checking each needed result.
+    for job_id, block in build_jobs.items():
+        if IMAGE_PUSH_ACTION not in block:
+            continue
+        missing = sorted(gate_jobs - set(job_needs(block)))
+        if missing:
+            errors.append(
+                f"{BUILD_WORKFLOW} job `{job_id}` publishes image tags without the e2e gate, "
+                "so a `v*` tag pushes them before the KinD suites passed; "
+                f"add these to its needs: {', '.join(missing)}"
+            )
+        condition = job_condition(block)
+        unchecked = sorted(
+            job
+            for job in ("validate", *sorted(gate_jobs))
+            if not checks_result(condition, job)
+        )
+        if unchecked:
+            errors.append(
+                f"{BUILD_WORKFLOW} job `{job_id}` needs an `if:` that checks "
+                f"needs.<job>.result for {', '.join(unchecked)}; without it the job is "
+                "skipped whenever the tag-only e2e jobs are skipped, and `always()` "
+                "alone would publish after a failed gate"
             )
 
     if not errors:

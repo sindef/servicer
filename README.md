@@ -288,10 +288,13 @@ depending on it.
   installing Argo CD into KinD is too heavy for a pull request gate, and from
   the tag release gate.
 
-`build.yml` calls all four workflows on every `v*` tag, and its
-`publish-install-manifest` and `release-security` jobs need those runs. A tag
-therefore cannot publish the install manifest or signed images unless every
-KinD suite passed for that tag.
+`build.yml` calls all four workflows on every `v*` tag. The five image jobs
+(`build-bff`, `build-manager`, `build-syncer`, `build-web`, `build-tools`), as
+well as `publish-install-manifest` and `release-security`, need those runs, so a
+tag cannot push version tags (`type=semver`, `type=ref,event=tag`), the install
+manifest, or the cosign signatures unless every KinD suite passed for that tag.
+The image jobs keep a `!cancelled()` guard with explicit `needs.<job>.result`
+checks so those `needs` do not skip them on pull requests and branch pushes.
 
 Run any of them locally from the repository root with Docker, `kind`, `kubectl`
 and Go available:
