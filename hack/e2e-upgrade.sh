@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CLUSTER="${CLUSTER:-servicer-upgrade-e2e}"
-KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.32.2}"
+KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
 PREVIOUS_VERSION="${PREVIOUS_VERSION:-v0.1.0}"
 CURRENT_VERSION="${CURRENT_VERSION:-$(git describe --tags --always --dirty)}"
 

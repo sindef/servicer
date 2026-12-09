@@ -38,7 +38,7 @@ jobs:
       - name: Set up kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e
         with:
-          version: v1.32.2
+          version: v1.37.0
 
       - name: Set up KinD
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376
