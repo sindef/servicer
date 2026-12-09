@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CLUSTER="${CLUSTER:-servicer-products-e2e}"
-KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.32.2}"
+KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
 
 require() {
   if ! command -v "$1" >/dev/null 2>&1; then

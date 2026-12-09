@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CLUSTER="${CLUSTER:-servicer-gitops-e2e}"
-KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.32.2}"
+KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
 DELIVERY_REMOTE="${DELIVERY_REMOTE:-$(pwd)/.e2e/servicer-delivery.git}"
 DELIVERY_WORKTREE="${DELIVERY_WORKTREE:-$(pwd)/.e2e/servicer-delivery}"
 DELIVERY_ROOT="${DELIVERY_ROOT:-$(pwd)/.e2e/generated}"

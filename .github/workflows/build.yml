@@ -51,7 +51,11 @@ jobs:
       - name: Set up kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e
         with:
-          version: v1.32.2
+          # Keep in sync with the KIND_IMAGE default in hack/e2e-*.sh and with
+          # go.mod k8s.io/client-go (v0.37.x); client-go only supports an
+          # apiserver one minor older or newer. hack/check-e2e-k8s-version.py
+          # enforces all KinD/kubectl pins against that window.
+          version: v1.37.0
 
       - name: Verify dependencies
         run: go mod verify
@@ -78,6 +82,12 @@ jobs:
         # the `node:<major>-alpine` builder in Containerfile.web that compiles
         # and ships the SPA.
         run: python3 hack/check-node-version.py
+
+      - name: Validate e2e Kubernetes version
+        # Fails when a KinD image or setup-kubectl pin leaves the client-go ±1
+        # support window of the k8s.io/* modules in go.mod, so the e2e suites
+        # cannot silently regress to an unsupported apiserver minor.
+        run: python3 hack/check-e2e-k8s-version.py
 
       - name: Validate external host consistency
         # The Ingress host, SERVICER_AUTH_EXTERNAL_BASE_URL and
@@ -518,7 +528,7 @@ jobs:
       - name: Set up kubectl
         uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e
         with:
-          version: v1.32.2
+          version: v1.37.0
 
       - name: Render install manifest
         env:
