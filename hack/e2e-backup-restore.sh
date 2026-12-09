@@ -3,7 +3,7 @@ set -euo pipefail
 
 SOURCE_CLUSTER="${SOURCE_CLUSTER:-servicer-backup-source}"
 RESTORE_CLUSTER="${RESTORE_CLUSTER:-servicer-backup-restore}"
-KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.32.2}"
+KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
 BACKUP_DIR="${BACKUP_DIR:-$(pwd)/.e2e/backup}"
 
 require() {

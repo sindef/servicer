@@ -9,7 +9,7 @@ fi
 
 APP_CLUSTER="${APP_CLUSTER:-servicer-app}"
 TARGET_CLUSTER="${TARGET_CLUSTER:-servicer-target}"
-KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.32.2}"
+KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
 BFF_ADDR="${BFF_ADDR:-127.0.0.1:8090}"
 BFF_TLS_ADDR="${BFF_TLS_ADDR:-127.0.0.1:8443}"
 DELIVERY_ROOT="${DELIVERY_ROOT:-$(pwd)/generated/demo-delivery}"

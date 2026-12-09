@@ -26,7 +26,7 @@ spec:
   region: local
   ingressDomain: apps.local.dev
   capabilities:
-    kubernetesVersion: v1.32.0
+    kubernetesVersion: v1.37.0
     operator.cnpg: available
     operator.nats: available
     operator.servicer-valkey: planned
