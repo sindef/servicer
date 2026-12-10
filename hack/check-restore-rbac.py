@@ -16,7 +16,8 @@ the role, the Job and the script's apply targets in sync:
   - the backup ClusterRole stays read-only;
   - no restore rule uses a wildcard;
   - `hack/e2e-backup-restore.sh` restores through the rendered Job instead of
-    the operator's local admin kubeconfig, so the RBAC is exercised in CI.
+    the operator's local admin kubeconfig, so the RBAC is exercised in CI, and
+    stages the snapshot under the `/backups/servicer-*` name the Job restores.
 
 Run it from the repository root: `python3 hack/check-restore-rbac.py`.
 """
@@ -265,6 +266,29 @@ def check(root: Path) -> list[str]:
             f"{E2E_SCRIPT}: applies {RESTORE_RBAC} after the 'kubectl auth can-i' "
             "checks; apply the restore RBAC first so the assertions test the shipped role"
         )
+
+    # 9. The e2e stages its snapshot under the directory name the restore Job
+    #    accepts. The Job re-checks that BACKUP_PATH is a `/backups/servicer-*`
+    #    directory (the layout the backup CronJob writes); a mismatch fails the
+    #    pod on its guard and then looks like a five minute `kubectl wait`
+    #    timeout instead of the real error.
+    guard = re.search(r"/backups/([A-Za-z0-9._-]+)\*\)", job_text)
+    if guard is None:
+        errors.append(
+            f"{RESTORE_JOB}: BACKUP_PATH guard no longer accepts a /backups/<name>* directory"
+        )
+    else:
+        prefix = guard.group(1)
+        e2e_backup_dir = next(
+            (line for line in e2e.splitlines() if line.startswith("BACKUP_DIR=")), ""
+        )
+        if not e2e_backup_dir:
+            errors.append(f"{E2E_SCRIPT}: BACKUP_DIR default is missing")
+        elif f"/{prefix}" not in e2e_backup_dir:
+            errors.append(
+                f"{E2E_SCRIPT}: BACKUP_DIR must default to a /{prefix}* directory name; "
+                f"the restore Job rejects anything else"
+            )
 
     return errors
 

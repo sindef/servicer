@@ -4,7 +4,12 @@ set -euo pipefail
 SOURCE_CLUSTER="${SOURCE_CLUSTER:-servicer-backup-source}"
 RESTORE_CLUSTER="${RESTORE_CLUSTER:-servicer-backup-restore}"
 KIND_IMAGE="${KIND_IMAGE:-kindest/node:v1.37.0}"
-BACKUP_DIR="${BACKUP_DIR:-$(pwd)/.e2e/backup}"
+# The restore Job only restores a `/backups/servicer-*` directory (the layout
+# the backup CronJob writes), so the staged snapshot has to carry that name:
+# anything else fails the pod on its first line and surfaces here as a five
+# minute `kubectl wait` timeout. `hack/check-restore-rbac.py` keeps the two in
+# sync.
+BACKUP_DIR="${BACKUP_DIR:-$(pwd)/.e2e/servicer-$(date -u +%Y%m%d-%H%M%S)}"
 
 require() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -109,6 +114,15 @@ create_cluster "${RESTORE_CLUSTER}"
 # admin restore can never surface a missing RBAC rule.
 TOOLS_IMAGE="${TOOLS_IMAGE:-ghcr.io/sindef/servicer-tools:v0.1.0}"
 BACKUP_NAME="$(basename "${BACKUP_DIR}")"
+# The Job's own guard accepts only `/backups/servicer-*`. Fail here with the
+# reason instead of inside the pod, where it reads as a wait timeout.
+case "${BACKUP_NAME}" in
+  servicer-*) ;;
+  *)
+    echo "BACKUP_DIR must end in a servicer-* directory name so the restore Job accepts it (got: ${BACKUP_NAME})" >&2
+    exit 1
+    ;;
+esac
 REMOTE_BACKUP_PATH="/backups/${BACKUP_NAME}"
 
 # Build the tools image under the tag the rendered Job requests so the manifest
