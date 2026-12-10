@@ -158,6 +158,11 @@ kubectl -n servicer-system wait --for=condition=Ready pod/restore-backup-seed --
 kubectl cp "${BACKUP_DIR}" "servicer-system/restore-backup-seed:/backups/"
 kubectl -n servicer-system delete pod restore-backup-seed --wait=true --timeout=120s
 
+# Apply the shipped restore ServiceAccount/ClusterRole first. The assertions
+# below run against the overlay's own identity, so on a fresh cluster this has
+# to exist before `kubectl auth can-i` can answer for it.
+kubectl apply -f config/backup/restore/control-plane-restore-rbac.yaml
+
 # The restore identity must be able to apply and must not be a back door to
 # cluster-admin: if the write verbs are still missing here, the Job below fails
 # on the first `kubectl apply` inside hack/control-plane-backup.sh restore.

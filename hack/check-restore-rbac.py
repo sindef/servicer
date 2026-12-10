@@ -249,6 +249,23 @@ def check(root: Path) -> list[str]:
     if "job/servicer-control-plane-restore" not in e2e:
         errors.append(f"{E2E_SCRIPT}: must wait for job/servicer-control-plane-restore to complete")
 
+    # 8. The e2e asserts the restore identity's permissions, so the shipped RBAC
+    #    has to be applied first: on a fresh cluster the ServiceAccount has no
+    #    binding yet and every `auth can-i` check would fail (or, worse, pass for
+    #    the wrong reason once the Job's own apply lands later).
+    rbac_apply = e2e_code.find("control-plane-restore-rbac.yaml")
+    first_check = e2e_code.find("auth can-i")
+    if rbac_apply == -1:
+        errors.append(
+            f"{E2E_SCRIPT}: must apply {RESTORE_RBAC} before asserting the restore "
+            "ServiceAccount's permissions"
+        )
+    elif first_check != -1 and rbac_apply > first_check:
+        errors.append(
+            f"{E2E_SCRIPT}: applies {RESTORE_RBAC} after the 'kubectl auth can-i' "
+            "checks; apply the restore RBAC first so the assertions test the shipped role"
+        )
+
     return errors
 
 
