@@ -3,5 +3,9 @@ kind: Kustomization
 # Opt-in overlay, referenced by neither deploy/ nor config/backup/, so the
 # base production render never creates the restore Job. Render it with a real
 # backup directory via hack/render-control-plane-restore.sh.
+# The overlay ships the restore ServiceAccount/ClusterRole with the Job: the
+# backup ServiceAccount is read-only, so a Job running as it fails on the first
+# `kubectl apply`.
 resources:
+  - control-plane-restore-rbac.yaml
   - control-plane-restore-job.yaml

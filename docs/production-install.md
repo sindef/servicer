@@ -126,7 +126,9 @@ This split removes direct BFF write access to Kubernetes RBAC objects, pods, nam
 
 `servicer-webhook-bootstrap` only creates/updates the webhook serving Secret and patches admission webhook configurations.
 
-`servicer-control-plane-backup` only reads Servicer CRDs and selected runtime state for backup/restore jobs.
+`servicer-control-plane-backup` only reads Servicer CRDs and selected runtime state for the nightly backup CronJob.
+
+`servicer-control-plane-restore` (opt-in `config/backup/restore` overlay) can create/update/patch what a restore applies: all 16 Servicer CRDs, `namespaces`, `secrets`, `configmaps`, `serviceaccounts`, `roles`, `rolebindings`, and Argo CD `applications`/`applicationsets`. It also needs `escalate` on `roles` and `bind` on `rolebindings`, because a restored Role may grant more than this role holds and Kubernetes escalation prevention rejects the write otherwise. It has no `delete` verbs, so a restore cannot remove existing objects. The two roles stay separate so exporting a snapshot never has write access.
 
 Wildcard RBAC rules are not allowed in production manifests.
 
@@ -171,6 +173,8 @@ kubectl -n servicer-system delete job servicer-control-plane-restore
 ```
 
 The render helper rejects the placeholder path, relative segments, and anything outside `/backups`. The Job re-checks that `BACKUP_PATH` is an existing `/backups/servicer-*` directory on the PVC before restoring, then deletes nothing: remove the finished Job yourself once the logs look right.
+
+The rendered overlay also creates the restore identity, `servicer-control-plane-restore`: a ServiceAccount in `servicer-system` bound to a ClusterRole with `create`/`update`/`patch` on the Servicer CRDs, `namespaces`, `secrets`, `configmaps`, `serviceaccounts`, `roles`, `rolebindings`, and Argo CD `applications`/`applicationsets`. Restore applies every snapshot object with `kubectl apply`, so it must not run as the read-only `servicer-control-plane-backup` ServiceAccount: that identity fails on the first apply. Do not widen the backup ServiceAccount instead. `python3 hack/check-restore-rbac.py` fails when the ClusterRole, the Job identity, and the restore apply targets drift apart, and `hack/e2e-backup-restore.sh` runs the rendered Job in-cluster in KinD so the RBAC is exercised on every pull request.
 
 Restore also drops the namespace-generated `kube-root-ca.crt` ConfigMap and `default` ServiceAccount before applying anything, including for backups written before that filter existed. Applying them to a freshly created `servicer-system` namespace races the namespace controller and fails the whole restore with `AlreadyExists`.
 

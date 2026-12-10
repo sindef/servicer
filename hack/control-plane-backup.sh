@@ -229,7 +229,14 @@ restore_dir() {
     kubectl apply -f "$file" || true
   done
   if [[ -f "$input_dir/generated-delivery.tgz" ]]; then
-    tar -xzf "$input_dir/generated-delivery.tgz"
+    # `--no-same-owner` is required: the archive is written on a workstation,
+    # so it records that user's uid/gid, while the in-cluster restore Job runs
+    # hardened (allowPrivilegeEscalation: false, all capabilities dropped). That
+    # pod has no CAP_CHOWN, so plain `tar -x` writes every file and then exits
+    # non-zero on "Cannot change ownership to uid ...: Operation not permitted",
+    # failing a restore that actually succeeded. File ownership inside the
+    # restore pod is not part of the snapshot.
+    tar --no-same-owner -xzf "$input_dir/generated-delivery.tgz"
   fi
   echo "restore completed from $input_dir"
 }
