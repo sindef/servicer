@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: servicer-control-plane-restore
+  namespace: servicer-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: servicer-control-plane-restore
+rules:
+  # `hack/control-plane-backup.sh restore` re-applies every snapshot object with
+  # `kubectl apply`, so the restore path needs create/update/patch. The backup
+  # ServiceAccount (`servicer-control-plane-backup`) stays read-only; keep the
+  # two roles separate so exporting a snapshot cannot mutate the cluster.
+  - apiGroups: ["platform.servicer.io"]
+    resources:
+      - actionrequests
+      - authproviders
+      - clustertargets
+      - groups
+      - namespaceclaims
+      - operatorpackages
+      - policies
+      - projects
+      - rolebindings
+      - servicebindings
+      - serviceclasses
+      - serviceinstances
+      - serviceplans
+      - tenants
+      - users
+      - virtualmachineclaims
+    verbs: ["get", "list", "create", "update", "patch"]
+  # `kubectl create namespace servicer-system --dry-run=client -o yaml |
+  # kubectl apply -f -` recreates the control-plane namespace on a fresh
+  # cluster. `create` cannot be restricted by resourceName, so this rule is
+  # cluster-wide like the other write rules below.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets", "serviceaccounts"]
+    verbs: ["get", "list", "create", "update", "patch"]
+  # Restored Roles may grant more than this role holds. Kubernetes escalation
+  # prevention rejects such a write unless the writer has `escalate`, and a
+  # RoleBinding that points at a broader Role needs `bind`.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    verbs: ["get", "list", "create", "update", "patch", "escalate"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "create", "update", "patch", "bind"]
+  # Servicer-managed Argo CD Applications/ApplicationSets are part of the
+  # snapshot; restore applies them but tolerates their absence.
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications", "applicationsets"]
+    verbs: ["get", "list", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: servicer-control-plane-restore
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: servicer-control-plane-restore
+subjects:
+  - kind: ServiceAccount
+    name: servicer-control-plane-restore
+    namespace: servicer-system

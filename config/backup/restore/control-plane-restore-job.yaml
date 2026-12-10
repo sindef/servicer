@@ -12,7 +12,10 @@ spec:
   backoffLimit: 0
   template:
     spec:
-      serviceAccountName: servicer-control-plane-backup
+      # Dedicated write-capable identity: the backup ServiceAccount is
+      # read-only (get/list) and `hack/control-plane-backup.sh restore` applies
+      # objects. See control-plane-restore-rbac.yaml in this overlay.
+      serviceAccountName: servicer-control-plane-restore
       restartPolicy: Never
       containers:
         - name: restore

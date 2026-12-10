@@ -77,6 +77,14 @@ jobs:
         # The KinD e2e only fails when its apply/create race is lost.
         run: python3 hack/check-control-plane-backup.py
 
+      - name: Validate control-plane restore RBAC
+        # The restore Job applies objects, so it cannot run as the read-only
+        # backup ServiceAccount. Fails when the restore ClusterRole loses a verb
+        # for a resource hack/control-plane-backup.sh restore applies, when the
+        # Job loses its dedicated ServiceAccount, or when the e2e stops
+        # exercising the RBAC by restoring through the rendered Job.
+        run: python3 hack/check-restore-rbac.py
+
       - name: Validate frontend runtime matches web image
         # Fails when the Node major used by the frontend steps below drifts from
         # the `node:<major>-alpine` builder in Containerfile.web that compiles
