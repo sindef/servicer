@@ -35,20 +35,36 @@ User -> Vue UI -> BFF -> Servicer CRDs -> Controllers/Adapters -> Target cluster
 
 ### CRDs
 
-- `Tenant`
-- `Project`
-- `ClusterTarget`
-- `ServiceClass`
-- `ServicePlan`
-- `ServiceInstance`
-- `NamespaceClaim`
-- `ServiceBinding`
-- `VirtualMachineClaim`
 - `ActionRequest`
+- `AuthProvider`
+- `ClusterTarget`
+- `Group`
+- `NamespaceClaim`
 - `OperatorPackage`
 - `Policy`
+- `Project`
+- `RoleBinding`
+- `ServiceBinding`
+- `ServiceClass`
+- `ServiceInstance`
+- `ServicePlan`
+- `Tenant`
+- `User`
+- `VirtualMachineClaim`
 
 API group: `platform.servicer.io/v1alpha1`
+
+`config/crd/bases/` is the source of truth for this list: one file per kind, in
+alphabetical order above. Check it after adding or renaming a type:
+
+```sh
+ls config/crd/bases | sed -e 's/^platform\.servicer\.io_//' -e 's/\.yaml$//'
+```
+
+The control-plane backup (`config/backup/control-plane-backup.yaml`) lists all
+16 kinds in its ClusterRole, so every object above is in backup scope. The
+identity objects (`AuthProvider`, `User`, `Group`, `RoleBinding`) hold login,
+membership and authorization data; losing them locks operators out of the UI.
 
 ### Main BFF routes
 
