@@ -38,6 +38,7 @@ type Server struct {
 	metrics    *serverMetrics
 	auditStore *auditStore
 	loginLimit loginLimiter
+	mux        *http.ServeMux
 	handler    http.Handler
 }
 
@@ -64,11 +65,11 @@ func NewServerWithConfig(client client.Client, restConfig *rest.Config) (*Server
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", server.metrics.handler())
-	mux.HandleFunc("/api/kubernetes/namespaces/", server.handleKubernetesNamespaceProxy)
-	mux.HandleFunc("GET /api", server.handleKubernetesRootProxy)
-	mux.HandleFunc("/api/", server.handleKubernetesRootProxy)
-	mux.HandleFunc("GET /apis", server.handleKubernetesRootProxy)
-	mux.HandleFunc("/apis/", server.handleKubernetesRootProxy)
+	mux.HandleFunc(namespaceProxyPrefix, server.handleKubernetesNamespaceProxy)
+	for _, pattern := range kubernetesRootProxyPatterns {
+		mux.HandleFunc(pattern, server.handleKubernetesRootProxy)
+	}
+	server.mux = mux
 	mux.HandleFunc("GET /api/healthz", server.handleHealthz)
 	mux.HandleFunc("GET /api/auth/config", server.handleAuthConfig)
 	mux.HandleFunc("GET /api/auth/session", server.handleAuthSession)
@@ -190,6 +191,17 @@ func (s *Server) withAuthentication(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if s.isKubernetesProxyRequest(r) {
+			// The proxy handlers authenticate the caller themselves: they match
+			// the bearer token against Secrets labelled
+			// servicer.io/purpose=namespace-access and enforce the namespace
+			// allowlist. Those tokens are minted by the manager for generated
+			// kubeconfigs, are not OIDC id_tokens, and must not be pushed through
+			// the OIDC-only bearer path, which would answer 401 before the proxy
+			// ever runs.
+			next.ServeHTTP(w, r)
+			return
+		}
 		result, err := s.auth.Authenticate(r.Context(), r)
 		if err != nil {
 			if result.ClearSession {
@@ -209,6 +221,19 @@ func (s *Server) withAuthentication(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, withActor(r, result.Actor))
 	})
+}
+
+// isKubernetesProxyRequest reports whether r is routed to one of the Kubernetes
+// API proxy handlers and carries a bearer token. Resolution goes through the
+// mux so the decision matches the handler that will actually run: only the
+// proxy patterns bypass session/OIDC authentication, while registered API
+// routes such as /api/instances still require it.
+func (s *Server) isKubernetesProxyRequest(r *http.Request) bool {
+	if s.mux == nil || bearerToken(r.Header.Get("Authorization")) == "" {
+		return false
+	}
+	_, pattern := s.mux.Handler(r)
+	return isKubernetesProxyPattern(pattern)
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {

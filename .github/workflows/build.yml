@@ -28,10 +28,11 @@ jobs:
         with:
           # Keep in sync with the `toolchain` line in go.mod; the go directive
           # stays at the minimum language version. govulncheck runs against the
-          # installed toolchain's standard library, so 1.27.4 is required
-          # (GO-2026-6859, the net/http MaxBytesReader header race, is fixed in
-          # 1.27.4; GO-2026-6809 in crypto/x509 was fixed in 1.27.3).
-          go-version: "1.27.4"
+          # installed toolchain's standard library, so 1.27.5 is required
+          # (GO-2026-7052, the net/http HTTP/2 trailer CPU issue, is fixed in
+          # 1.27.5; GO-2026-6859, the net/http MaxBytesReader header race, in
+          # 1.27.4; GO-2026-6809 in crypto/x509 in 1.27.3).
+          go-version: "1.27.5"
           cache: true
           cache-dependency-path: go.sum
 

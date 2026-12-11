@@ -8,6 +8,87 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+func TestNamespaceAccessTokenAuthenticatesProxyRequestWithoutTestHeaders(t *testing.T) {
+	var upstreamPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamPath = r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"PodList","items":[]}`))
+	}))
+	defer upstream.Close()
+
+	server := testServerWithConfig(t, &rest.Config{Host: upstream.URL})
+	// Production path: real token validation, no demo header shortcut.
+	server.auth.allowTestHeaders = false
+
+	const namespacedPath = "/api/kubernetes/namespaces/acme-prod-team-space/api/v1/namespaces/acme-prod-team-space/pods"
+	t.Run("namespace access secret token reaches upstream", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, namespacedPath, nil)
+		request.Header.Set("Authorization", "Bearer test-access-token")
+		request.Header.Set("User-Agent", "kubectl/v1.29")
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d: %s", response.Code, response.Body.String())
+		}
+		if upstreamPath != "/api/v1/namespaces/acme-prod-team-space/pods" {
+			t.Fatalf("expected upstream namespaced pod path, got %q", upstreamPath)
+		}
+	})
+
+	t.Run("namespace access secret token reaches root discovery", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api", nil)
+		request.Header.Set("Authorization", "Bearer test-access-token")
+		request.Header.Set("User-Agent", "kubectl/v1.29")
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d: %s", response.Code, response.Body.String())
+		}
+		if upstreamPath != "/api" {
+			t.Fatalf("expected upstream discovery path, got %q", upstreamPath)
+		}
+	})
+
+	t.Run("unrelated token is rejected", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, namespacedPath, nil)
+		request.Header.Set("Authorization", "Bearer unrelated-token")
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("expected status 401, got %d: %s", response.Code, response.Body.String())
+		}
+		if upstreamPath != "" {
+			t.Fatalf("expected no upstream forward for an unrelated token, got %q", upstreamPath)
+		}
+	})
+
+	t.Run("unrelated token does not open non-proxy api routes", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/instances", nil)
+		request.Header.Set("Authorization", "Bearer unrelated-token")
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusUnauthorized {
+			t.Fatalf("expected status 401, got %d: %s", response.Code, response.Body.String())
+		}
+		if upstreamPath != "" {
+			t.Fatalf("expected no upstream forward, got %q", upstreamPath)
+		}
+	})
+}
+
 func TestNamespaceProxyPathAllowlistIsNamespaceScoped(t *testing.T) {
 	const namespace = "acme-prod-team-space"
 	allowed := []string{
