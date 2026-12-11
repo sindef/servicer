@@ -13,6 +13,32 @@ import (
 
 const namespaceProxyPrefix = "/api/kubernetes/namespaces/"
 
+// kubernetesRootProxyPatterns lists the ServeMux patterns routed to
+// handleKubernetesRootProxy. A kubeconfig written by namespaceAccessKubeconfig
+// points kubectl at the namespace proxy prefix, but kubectl discovery starts at
+// /api and /apis and then follows the URLs those documents advertise. Every
+// unclaimed /api/* and /apis/* path therefore has to reach the root proxy.
+var kubernetesRootProxyPatterns = []string{
+	"GET /api",
+	"/api/",
+	"GET /apis",
+	"/apis/",
+}
+
+// isKubernetesProxyPattern reports whether a ServeMux pattern is served by one
+// of the Kubernetes API proxy handlers.
+func isKubernetesProxyPattern(pattern string) bool {
+	if pattern == namespaceProxyPrefix {
+		return true
+	}
+	for _, candidate := range kubernetesRootProxyPatterns {
+		if pattern == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleKubernetesNamespaceProxy(w http.ResponseWriter, r *http.Request) {
 	if s.kubeClient == nil || s.kubeHost == "" {
 		if s.metrics != nil {
