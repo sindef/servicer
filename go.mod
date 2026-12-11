@@ -2,16 +2,17 @@ module github.com/sindef/servicer
 
 go 1.27.3
 
-// Patch toolchain: 1.27.4 fixes GO-2026-6859 (net/http MaxBytesReader header
-// race) that govulncheck rejects. The go directive stays at the minimum
+// Patch toolchain: 1.27.5 fixes GO-2026-7052 (excessive CPU use in the net/http
+// HTTP/2 trailer path) that govulncheck rejects; 1.27.4 fixed GO-2026-6859
+// (net/http MaxBytesReader header race). The go directive stays at the minimum
 // language version; image builds fetch this toolchain via GOTOOLCHAIN=auto.
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/prometheus/client_golang v1.25.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.38.0
 	k8s.io/api v0.37.3
 	k8s.io/apiextensions-apiserver v0.37.3
@@ -99,7 +100,7 @@ require (
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

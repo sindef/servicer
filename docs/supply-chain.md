@@ -8,6 +8,7 @@ Release controls:
   an older toolchain
 - CI and image builds track the `toolchain` line in `go.mod` for the Go patch
   level, so a standard library advisory fixed in a patch release (for example
+  GO-2026-7052 in the `net/http` HTTP/2 trailer path, fixed in 1.27.5, and
   GO-2026-6859 in `net/http`, fixed in 1.27.4) reaches `govulncheck` and the
   published binaries without waiting for a new builder image digest
 - `govulncheck` for Go vulnerability reachability
