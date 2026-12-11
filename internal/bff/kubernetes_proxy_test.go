@@ -56,6 +56,57 @@ func TestNamespaceAccessTokenAuthenticatesProxyRequestWithoutTestHeaders(t *test
 		}
 	})
 
+	t.Run("namespace access secret token reaches kubectl discovery endpoints", func(t *testing.T) {
+		for _, path := range []string{"/api", "/apis", "/version", "/openapi/v2"} {
+			upstreamPath = ""
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", "Bearer test-access-token")
+			request.Header.Set("User-Agent", "kubectl/v1.29")
+
+			server.Handler().ServeHTTP(response, request)
+
+			if response.Code != http.StatusOK {
+				t.Fatalf("expected status 200 for %q, got %d: %s", path, response.Code, response.Body.String())
+			}
+			if upstreamPath != path {
+				t.Fatalf("expected upstream %q for %q, got %q", path, path, upstreamPath)
+			}
+		}
+	})
+
+	t.Run("namespace access secret token reaches version through the namespace prefix", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/api/kubernetes/namespaces/acme-prod-team-space/version", nil)
+		request.Header.Set("Authorization", "Bearer test-access-token")
+		request.Header.Set("User-Agent", "kubectl/v1.29")
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected status 200, got %d: %s", response.Code, response.Body.String())
+		}
+		if upstreamPath != "/version" {
+			t.Fatalf("expected upstream version path, got %q", upstreamPath)
+		}
+	})
+
+	t.Run("unauthenticated version request does not reach upstream", func(t *testing.T) {
+		upstreamPath = ""
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/version", nil)
+
+		server.Handler().ServeHTTP(response, request)
+
+		if response.Code == http.StatusOK {
+			t.Fatalf("expected an unauthenticated version request to be refused, got %d", response.Code)
+		}
+		if upstreamPath != "" {
+			t.Fatalf("expected no upstream forward for an unauthenticated request, got %q", upstreamPath)
+		}
+	})
+
 	t.Run("unrelated token is rejected", func(t *testing.T) {
 		upstreamPath = ""
 		response := httptest.NewRecorder()

@@ -18,11 +18,18 @@ const namespaceProxyPrefix = "/api/kubernetes/namespaces/"
 // points kubectl at the namespace proxy prefix, but kubectl discovery starts at
 // /api and /apis and then follows the URLs those documents advertise. Every
 // unclaimed /api/* and /apis/* path therefore has to reach the root proxy.
+// /version and /openapi/* are part of the same discovery surface (kubectl
+// version, kubectl explain, server-side apply) and are on the namespace proxy
+// allowlist, so they have to be routed here as well; otherwise the session
+// middleware answers 401 before the proxy can validate the access token.
 var kubernetesRootProxyPatterns = []string{
 	"GET /api",
 	"/api/",
 	"GET /apis",
 	"/apis/",
+	"GET /version",
+	"GET /openapi",
+	"/openapi/",
 }
 
 // isKubernetesProxyPattern reports whether a ServeMux pattern is served by one
