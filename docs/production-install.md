@@ -95,6 +95,7 @@ Production network policy defaults deny all traffic in `servicer-system`, then a
 - Prometheus in namespace `monitoring` to BFF and manager metrics
 - manager webhook traffic from any namespace to port `9443`
 - DNS egress to `kube-system`
+- Kubernetes API egress for the backup CronJob, opt-in restore Job, and webhook bootstrap Job
 - BFF TCP/443 egress (fail-open) for Kubernetes API, OIDC, and LDAPS endpoints
 - manager HTTPS/SSH egress (fail-open) for Argo CD and Git endpoints
 
