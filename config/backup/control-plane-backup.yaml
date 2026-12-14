@@ -77,6 +77,10 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: servicer
+            app.kubernetes.io/component: backup
         spec:
           serviceAccountName: servicer-control-plane-backup
           restartPolicy: OnFailure
