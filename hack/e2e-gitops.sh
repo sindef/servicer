@@ -39,6 +39,25 @@ require kind
 require kubectl
 require git
 require go
+require curl
+require tar
+
+# The manager executes the Helm CLI from the fixed path /helm (see
+# Containerfile.manager), which only exists inside the container image. This
+# script runs the manager directly on the CI host, so install the pinned Helm
+# release there before starting it; without it the ClusterTarget reconciler
+# fails every chart-based operator package install with
+# "fork/exec /helm: no such file or directory" and the suite never reaches a
+# healthy target.
+HELM_VERSION="$(awk -F= '/^ARG HELM_VERSION=/{print $2; exit}' Containerfile.manager)"
+[[ -n "${HELM_VERSION}" ]] || { echo "unable to determine HELM_VERSION" >&2; exit 1; }
+if [[ ! -x /helm ]]; then
+  helm_tmp="$(mktemp -d)"
+  trap 'rm -rf "${helm_tmp}"' EXIT
+  curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" -o "${helm_tmp}/helm.tar.gz"
+  tar -xzf "${helm_tmp}/helm.tar.gz" -C "${helm_tmp}"
+  sudo install -m 0755 "${helm_tmp}/linux-amd64/helm" /helm
+fi
 
 mkdir -p .e2e
 rm -rf "${DELIVERY_REMOTE}" "${DELIVERY_WORKTREE}" "${DELIVERY_ROOT}"
@@ -115,6 +134,11 @@ spec:
     name: namespace
   servicePlanRef:
     name: namespace-team
+  deletionPolicy: delete
+  exposure:
+    mode: cluster-internal
+  secretPolicy:
+    deliveryMode: manual
 EOF
 
 # The namespace adapter renders Namespace, ResourceQuota, LimitRange and
