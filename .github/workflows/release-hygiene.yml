@@ -70,7 +70,9 @@ jobs:
         uses: ./.github/actions/regenerate-license-bundle
 
       - name: Stage regenerated bundle
-        run: git add -A -- dist/THIRD_PARTY_LICENSES
+        run: |
+          git config core.filemode false
+          git add -A -- dist/THIRD_PARTY_LICENSES
 
       - name: Detect bundle drift
         id: drift
@@ -152,6 +154,7 @@ jobs:
             echo "::error::refresh=true is only supported on ${BASE_BRANCH} (got ${GITHUB_REF_NAME})."
             exit 1
           fi
+          git config core.filemode false
           git add -A -- dist/THIRD_PARTY_LICENSES
           if git diff --cached --quiet -- dist/THIRD_PARTY_LICENSES; then
             echo "changed=false" >>"${GITHUB_OUTPUT}"

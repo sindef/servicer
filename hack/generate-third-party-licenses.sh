@@ -187,6 +187,10 @@ if (unresolved.length) {
 }
 NODE
 
+# Normalize bundle file modes: npm package tarballs may carry executable bits
+# on license files, and the committed bundle must not depend on those bits.
+find "${OUT}" -type f -exec chmod 0644 {} +
+
 cat >"${OUT}/operators/README.md" <<'EOF'
 # Operator and service license sources
 
