@@ -6,11 +6,16 @@ name: Release hygiene
 # resolved Go module / npm package trees, so the check needs registry access and
 # produces a tree-wide diff whenever dependencies move.
 #
-# The registry-free companion gate, hack/check-license-bundle.py, runs in the
-# Build workflow on every pull request. This workflow starts with the same check
-# so the committed bundle is known to be self-consistent before regeneration.
+# The registry-free companion gate, hack/check-license-bundle.py, also runs in
+# the Build workflow on every pull request. This workflow starts with the same
+# check so the committed bundle is known to be self-consistent before
+# regeneration, and runs it alone for pull requests under the `Refresh bundle
+# pull request` check name.
 #
 # Triggers:
+#   * pull_request: offline consistency gate under the `Refresh bundle pull
+#     request` check name required by branch protection; registry-backed
+#     regeneration stays off pull requests.
 #   * schedule: weekly regeneration; the job fails when the committed bundle
 #     drifts from the generator output.
 #   * workflow_dispatch: same check on demand.
@@ -28,6 +33,8 @@ name: Release hygiene
 # result when the machine running the check has registry access.
 
 on:
+  pull_request:
+    branches: ["master", "release/**"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -41,7 +48,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-hygiene
+  # Pull request gates and scheduled/dispatched regeneration are separate
+  # groups: a PR check must not queue behind the weekly refresh.
+  group: release-hygiene-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -50,7 +59,7 @@ jobs:
     # The read-only path: weekly schedule and on-demand drift check. The
     # refresh dispatch below regenerates and re-verifies the same tree, then
     # asks for review instead of writing to master.
-    if: ${{ inputs.refresh != true }}
+    if: ${{ github.event_name != 'pull_request' && inputs.refresh != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -70,7 +79,9 @@ jobs:
         uses: ./.github/actions/regenerate-license-bundle
 
       - name: Stage regenerated bundle
-        run: git add -A -- dist/THIRD_PARTY_LICENSES
+        run: |
+          git config core.filemode false
+          git add -A -- dist/THIRD_PARTY_LICENSES
 
       - name: Detect bundle drift
         id: drift
@@ -105,8 +116,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  refresh:
+  refresh-gate:
     name: Refresh bundle pull request
+    # Required branch-protection context. The dispatch-only `refresh` job below
+    # performs the registry-backed regeneration and opens the review pull
+    # request; pull requests run this read-only offline gate under the same
+    # check name so the required check always reports.
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Check committed bundle consistency
+        run: python3 hack/check-license-bundle.py
+
+  refresh:
+    name: Refresh license bundle (dispatch)
     # Dispatch-only. This is the single job in the repository that can write,
     # and it can only write a dedicated refresh branch plus the pull request
     # that asks a human to review and merge the legal artifact change.
@@ -152,6 +180,7 @@ jobs:
             echo "::error::refresh=true is only supported on ${BASE_BRANCH} (got ${GITHUB_REF_NAME})."
             exit 1
           fi
+          git config core.filemode false
           git add -A -- dist/THIRD_PARTY_LICENSES
           if git diff --cached --quiet -- dist/THIRD_PARTY_LICENSES; then
             echo "changed=false" >>"${GITHUB_OUTPUT}"
